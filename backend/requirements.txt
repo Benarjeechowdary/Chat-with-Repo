@@ -17,3 +17,7 @@ pydantic
 langchain-tavily
 langchain-chroma
 rank-bm25
+psycopg[binary]
+fastapi[standard]
+argon2-cffi
+PyJWT>=2.8,<3

@@ -2,7 +2,7 @@
 import json
 import hashlib
 import re
-
+import sys
 from pathlib import Path
 
 from langchain_core.documents import Document
@@ -12,14 +12,19 @@ from langchain_text_splitters import (
     Language
 )
 
+if __package__ in (None, ""):
+    project_root = str(Path(__file__).resolve().parents[4])
+    if project_root not in sys.path:
+        sys.path.insert(0, project_root)
+
+from backend.src.github_rag.utils.project_paths import REPOSITORIES_DIR
+
 
 # =====================================================
 # 1. CONFIGURATION
 # =====================================================
 
-INPUT_FILE = Path(
-    "data/repositories/Benarjeechowdary_Cat-dog-classification.json"
-)
+INPUT_FILE = REPOSITORIES_DIR / "Benarjeechowdary_Cat-dog-classification.json"
 
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 150
@@ -75,7 +80,10 @@ def create_documents(data):
                 "file_path": file_path,
                 "file_sha": file["sha"],
                 "file_size": file["size"],
-                "file_extension": Path(file_path).suffix.lower()
+                "file_extension": Path(file_path).suffix.lower(),
+                 "repository_url": metadata.get("html_url"),
+    "branch": metadata.get("default_branch", "main")
+
             }
         )
 
@@ -177,10 +185,13 @@ def chunk_documents(documents):
                 start_line = (
                     document.page_content[:start_index].count("\n") + 1
                 )
+                end_index = start_index + len(chunk.page_content)
 
                 end_line = (
-                    start_line + chunk.page_content.count("\n")
+                    document.page_content[:end_index].count("\n") + 1
                 )
+
+                
 
                 chunk.metadata["start_line"] = start_line
                 chunk.metadata["end_line"] = end_line

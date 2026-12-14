@@ -13,10 +13,10 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-load_dotenv(ROOT_DIR / "config.env")
+load_dotenv(ROOT_DIR / "backend" / "config.env")
 
 # Update this import if your RAG chain file has a different name (e.g., `from rag_chain import answer_question, retriever`)
-from rag_chain import answer_question, retriever  # noqa: E402
+from backend.src.github_rag.generation.rag_chain import answer_question, retriever  # noqa: E402
 
 DATASET_PATH = Path(__file__).resolve().parent / "eval_dataset.json"
 OUTPUT_PATH = Path(__file__).resolve().parent / "eval_results1.json"

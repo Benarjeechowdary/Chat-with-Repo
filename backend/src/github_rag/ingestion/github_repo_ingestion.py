@@ -2,18 +2,29 @@
 import os
 import json
 import base64
+import sys
 import requests
 
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from dotenv import load_dotenv
+
+if __package__ in (None, ""):
+    project_root = str(Path(__file__).resolve().parents[4])
+    if project_root not in sys.path:
+        sys.path.insert(0, project_root)
+
+from backend.src.github_rag.utils.project_paths import (
+    CONFIG_ENV_PATH,
+    REPOSITORIES_DIR,
+)
 
 
 # =====================================================
 # 1. CONFIGURATION
 # =====================================================
 
-load_dotenv("config.env")
+load_dotenv(CONFIG_ENV_PATH)
 
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 
@@ -29,7 +40,7 @@ HEADERS = {
     "X-GitHub-Api-Version": "2022-11-28"
 }
 
-OUTPUT_DIR = Path("data/repositories")
+OUTPUT_DIR = REPOSITORIES_DIR
 
 MAX_FILE_SIZE = 200 * 1024  # 200 KB
 MAX_FILES = 100
@@ -134,9 +145,13 @@ def get_repository_metadata(owner, repo):
     url = f"{BASE_URL}/repos/{owner}/{repo}"
 
     data = github_get(url)
+    commit = github_get(
+        f"{BASE_URL}/repos/{owner}/{repo}/commits/"
+        f"{quote(data['default_branch'], safe='')}"
+    )
 
     return {
-        "owner": owner,
+        "owner": data["owner"]["login"],
         "name": data["name"],
         "description": data.get("description"),
         "default_branch": data["default_branch"],
@@ -144,7 +159,9 @@ def get_repository_metadata(owner, repo):
         "stars": data["stargazers_count"],
         "size_kb": data["size"],
         "html_url": data["html_url"],
-        "updated_at": data["updated_at"]
+        "updated_at": data["updated_at"],
+        "commit_sha": commit["sha"],
+        "github_metadata": data,
     }
 
 

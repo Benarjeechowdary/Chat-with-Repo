@@ -1,0 +1,545 @@
+import os
+import uuid
+from pathlib import Path
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
+
+import jwt
+from fastapi import FastAPI,status,HTTPException,Depends,Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from .schemas import (
+    AskQuestion,
+    ConversationMessagesResponse,
+    Login,
+    Project,
+    QuestionResponse,
+    Register_Response,
+    Register_User,
+    RepositoryIngestionResponse,
+    RepositoryResponse,
+)
+from .password import hash_password,verify_password
+
+from backend.database.database import get_db
+from backend.database.models import (
+    Conversation,
+    IngestionJob,
+    Message,
+    Repository,
+    User,
+)
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+from typing import Annotated
+
+
+
+
+app=FastAPI()
+
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+templates = Jinja2Templates(directory=str(FRONTEND_DIR / "templates"))
+
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+if not JWT_SECRET_KEY or len(JWT_SECRET_KEY) < 32:
+    raise RuntimeError(
+        "Set JWT_SECRET_KEY to a random value of at least 32 characters."
+    )
+
+JWT_ALGORITHM = "HS256"
+JWT_LIFETIME = timedelta(hours=1)
+JWT_COOKIE_NAME = "access_token"
+JWT_COOKIE_SECURE = os.getenv("JWT_COOKIE_SECURE", "false").lower() == "true"
+
+frontend_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "FRONTEND_ORIGINS",
+        "http://localhost:5500,http://127.0.0.1:5500",
+    ).split(",")
+    if origin.strip()
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=frontend_origins,
+    allow_credentials=True,
+    allow_methods=["POST"],
+    allow_headers=["Content-Type"],
+)
+
+PUBLIC_ROUTES = {
+    ("GET", "/"),
+    ("GET", "/login"),
+    ("GET", "/register"),
+    ("POST", "/login"),
+    ("POST", "/register"),
+    ("POST", "/logout"),
+}
+
+
+def authentication_required_response(request: Request, clear_cookie: bool = False):
+    if request.method == "GET":
+        response = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+    else:
+        response = JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": "Authentication required"},
+        )
+
+    if clear_cookie:
+        response.delete_cookie(JWT_COOKIE_NAME, path="/")
+
+    return response
+
+
+@app.middleware("http")
+async def require_authentication(request: Request, call_next):
+    route = (request.method, request.url.path)
+    if (
+        request.method == "OPTIONS"
+        or route in PUBLIC_ROUTES
+        or request.url.path == "/static"
+        or request.url.path.startswith("/static/")
+    ):
+        return await call_next(request)
+
+    token = request.cookies.get(JWT_COOKIE_NAME)
+    if not token:
+        return authentication_required_response(request)
+
+    try:
+        claims = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        request.state.user_id = claims["sub"]
+    except (jwt.PyJWTError, KeyError):
+        return authentication_required_response(request, clear_cookie=True)
+
+    return await call_next(request)
+
+
+app.mount(
+    "/static",
+    StaticFiles(directory=str(FRONTEND_DIR / "static")),
+    name="static",
+)
+
+
+@app.get('/')
+def home(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={},
+    )
+
+
+
+@app.get('/login')
+def login(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={},
+    )
+
+@app.get('/register')
+def register(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="signup.html",
+        context={},
+    )
+
+
+def authenticated_user_id(request: Request) -> uuid.UUID:
+    try:
+        return uuid.UUID(request.state.user_id)
+    except (AttributeError, TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+        ) from error
+
+
+@app.get('/chat')
+def chat(request: Request):
+    authenticated_user_id(request)
+    return templates.TemplateResponse(
+        request=request,
+        name="chat.html",
+        context={},
+    )
+
+
+@app.post("/logout")
+def logout():
+    response = RedirectResponse(
+        url="/login",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+    response.delete_cookie(
+        key=JWT_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=JWT_COOKIE_SECURE,
+        samesite="lax",
+    )
+    return response
+
+
+def repository_response(repository: Repository) -> RepositoryResponse:
+    conversation_id = (
+        repository.conversation.id if repository.conversation else None
+    )
+    return RepositoryResponse(
+        id=repository.id,
+        repo_url=repository.repo_url,
+        owner=repository.owner,
+        name=repository.name,
+        description=repository.description,
+        default_branch=repository.default_branch,
+        status=repository.status,
+        total_files=repository.total_files,
+        total_chunks=repository.total_chunks,
+        conversation_id=conversation_id,
+        created_at=repository.created_at,
+        indexed_at=repository.indexed_at,
+    )
+
+
+@app.post('/register',response_model=Register_Response)
+def register_user(user:Register_User,db:Annotated[Session,Depends(get_db)]):
+
+    if user.password!=user.confirm_password:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,detail="passwords donot match")
+
+    hashed_password=hash_password(user.password)
+    
+    statement=select(User).where(User.email==user.email)
+
+    email_check=db.execute(statement).scalar_one_or_none()
+
+    if email_check:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,detail="email already exists")
+
+    new_user=User(
+        email=user.email,
+        password_hash=hashed_password,
+        )
+
+    db.add(new_user)
+
+    db.commit()
+    db.refresh(new_user)
+
+    
+    
+
+    return new_user
+    
+
+@app.post('/login')
+def login_user(user:Login,db:Annotated[Session,Depends(get_db)]):
+
+    email=user.email
+    query=select(User).where(User.email==email)
+    user_results=db.execute(query)
+
+    user_results = user_results.scalar_one_or_none()
+    
+
+    if not user_results:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,detail="Invalid email or password")
+    
+    password_verification=verify_password(user.password,user_results.password_hash)
+    
+    if password_verification:
+        token = jwt.encode(
+            {
+                "sub": str(user_results.id),
+                "exp": datetime.now(timezone.utc) + JWT_LIFETIME,
+            },
+            JWT_SECRET_KEY,
+            algorithm=JWT_ALGORITHM,
+        )
+        response = JSONResponse({"message": "Login successful."})
+        response.set_cookie(
+            key=JWT_COOKIE_NAME,
+            value=token,
+            httponly=True,
+            secure=JWT_COOKIE_SECURE,
+            samesite="lax",
+            max_age=int(JWT_LIFETIME.total_seconds()),
+            path="/",
+        )
+        return response
+
+    else:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,detail="Invalid email or password")
+
+
+
+@app.get("/repositories", response_model=list[RepositoryResponse])
+def list_repositories(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    user_id = authenticated_user_id(request)
+    repositories = db.execute(
+        select(Repository)
+        .where(Repository.user_id == user_id)
+        .order_by(Repository.created_at.desc())
+    ).scalars().all()
+    return [repository_response(repository) for repository in repositories]
+
+
+@app.post(
+    "/repo_ingest",
+    response_model=RepositoryIngestionResponse,
+)
+def ingest_repo(
+    repo: Project,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    from backend.api.services.repository_chat import (
+        collection_name_for_repository,
+        ingest_repository_content,
+    )
+
+    user_id = authenticated_user_id(request)
+    url = str(repo.repo_url).rstrip("/")
+    path_parts = urlsplit(url).path.strip("/").split("/")
+    owner = path_parts[0]
+    name = path_parts[1].removesuffix(".git")
+
+    repository = db.execute(
+        select(Repository).where(
+            Repository.user_id == user_id,
+            func.lower(Repository.owner) == owner.lower(),
+            func.lower(Repository.name) == name.lower(),
+        )
+    ).scalar_one_or_none()
+    if repository is not None and repository.status == "processing":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This repository is already being ingested.",
+        )
+
+    if repository is None:
+        repository = Repository(
+            user_id=user_id,
+            repo_url=url,
+            owner=owner,
+            name=name,
+        )
+        db.add(repository)
+        db.flush()
+    else:
+        repository.status = "processing"
+        repository.error_message = None
+
+    repository.status = "processing"
+    ingestion_job = IngestionJob(
+        repository_id=repository.id,
+        status="processing",
+        started_at=datetime.now(timezone.utc),
+    )
+    db.add(ingestion_job)
+    db.commit()
+    db.refresh(repository)
+    db.refresh(ingestion_job)
+
+    repository_id = repository.id
+    ingestion_job_id = ingestion_job.id
+    collection_name = collection_name_for_repository(repository.id)
+    try:
+        repository_data, total_chunks = ingest_repository_content(
+            url,
+            collection_name,
+        )
+    except Exception as error:
+        db.rollback()
+        repository = db.get(Repository, repository_id)
+        ingestion_job = db.get(IngestionJob, ingestion_job_id)
+        repository.status = "failed"
+        repository.error_message = str(error)
+        ingestion_job.status = "failed"
+        ingestion_job.error_message = str(error)
+        ingestion_job.completed_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Repository ingestion failed: {error}",
+        ) from error
+
+    metadata = repository_data["metadata"]
+    repository.repo_url = metadata["html_url"]
+    repository.owner = metadata["owner"]
+    repository.name = metadata["name"]
+    repository.description = metadata.get("description")
+    repository.github_metadata = metadata["github_metadata"]
+    repository.language = metadata.get("language")
+    repository.stargazers_count = metadata.get("stars", 0)
+    repository.size_kb = metadata.get("size_kb", 0)
+    updated_at = metadata.get("updated_at")
+    repository.github_updated_at = (
+        datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+        if updated_at
+        else None
+    )
+    repository.default_branch = metadata["default_branch"]
+    repository.commit_sha = metadata.get("commit_sha")
+    repository.status = "ready"
+    repository.total_files = repository_data["downloaded_files"]
+    repository.total_chunks = total_chunks
+    repository.error_message = None
+    repository.indexed_at = datetime.now(timezone.utc)
+
+    ingestion_job.status = "completed"
+    ingestion_job.total_files = repository_data["selected_files"]
+    ingestion_job.processed_files = repository_data["selected_files"]
+    ingestion_job.total_chunks = total_chunks
+    ingestion_job.completed_at = datetime.now(timezone.utc)
+
+    conversation = db.execute(
+        select(Conversation).where(
+            Conversation.repository_id == repository.id
+        )
+    ).scalar_one_or_none()
+    if conversation is None:
+        conversation = Conversation(
+            user_id=user_id,
+            repository_id=repository.id,
+            title=f"Chat with {repository.owner}/{repository.name}",
+        )
+        db.add(conversation)
+
+    db.commit()
+    db.refresh(repository)
+    db.refresh(ingestion_job)
+    db.refresh(conversation)
+
+    return RepositoryIngestionResponse(
+        repository=repository_response(repository),
+        ingestion_id=ingestion_job.id,
+        message=(
+            "Ingestion completed. You can now ask questions about this repository."
+        ),
+    )
+
+
+@app.get(
+    "/repositories/{repository_id}/messages",
+    response_model=ConversationMessagesResponse,
+)
+def get_repository_messages(
+    repository_id: uuid.UUID,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    user_id = authenticated_user_id(request)
+    repository = db.execute(
+        select(Repository).where(
+            Repository.id == repository_id,
+            Repository.user_id == user_id,
+        )
+    ).scalar_one_or_none()
+    if repository is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Repository not found.",
+        )
+    if repository.status != "ready" or repository.conversation is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Repository ingestion has not completed.",
+        )
+
+    messages = db.execute(
+        select(Message)
+        .where(Message.conversation_id == repository.conversation.id)
+        .order_by(Message.created_at)
+    ).scalars().all()
+    return ConversationMessagesResponse(
+        conversation_id=repository.conversation.id,
+        messages=messages,
+    )
+
+
+@app.post(
+    "/repositories/{repository_id}/questions",
+    response_model=QuestionResponse,
+)
+def ask_repository_question(
+    repository_id: uuid.UUID,
+    question: AskQuestion,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    from backend.api.services.repository_chat import (
+        answer_repository_question,
+    )
+
+    user_id = authenticated_user_id(request)
+    prompt = question.question.strip()
+    if not prompt:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Question cannot be blank.",
+        )
+
+    repository = db.execute(
+        select(Repository).where(
+            Repository.id == repository_id,
+            Repository.user_id == user_id,
+        )
+    ).scalar_one_or_none()
+    if repository is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Repository not found.",
+        )
+    if repository.status != "ready" or repository.conversation is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Repository ingestion has not completed.",
+        )
+
+    try:
+        answer = answer_repository_question(repository.id, prompt)
+    except Exception as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Could not answer the question: {error}",
+        ) from error
+
+    message_time = datetime.now(timezone.utc)
+    user_message = Message(
+        conversation_id=repository.conversation.id,
+        role="user",
+        content=prompt,
+        sources=[],
+        created_at=message_time,
+    )
+    assistant_message = Message(
+        conversation_id=repository.conversation.id,
+        role="assistant",
+        content=answer["answer"],
+        sources=answer.get("sources", []),
+        created_at=message_time + timedelta(microseconds=1),
+    )
+    repository.conversation.updated_at = datetime.now(timezone.utc)
+    db.add_all([user_message, assistant_message])
+    db.commit()
+    db.refresh(user_message)
+    db.refresh(assistant_message)
+
+    return QuestionResponse(
+        user_message=user_message,
+        assistant_message=assistant_message,
+    )
+    
