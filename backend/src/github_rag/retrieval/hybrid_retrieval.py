@@ -1,7 +1,7 @@
 from langchain_classic.retrievers import EnsembleRetriever
 
-from vector_store import get_vectorstore
-from keyword_retriever import get_keyword_retriever
+from backend.src.github_rag.vectorstore.vector_store import get_vectorstore
+from backend.src.github_rag.retrieval.keyword_retriever import get_keyword_retriever
 
 
 def get_hybrid_retriever():

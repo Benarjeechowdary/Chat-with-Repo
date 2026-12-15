@@ -1,4 +1,4 @@
-from rag_chain import answer_question
+from backend.src.github_rag.generation.rag_chain import answer_question
 
 
 def main():

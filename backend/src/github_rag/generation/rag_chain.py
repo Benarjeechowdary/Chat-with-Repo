@@ -1,14 +1,13 @@
-
 from langchain_groq import ChatGroq
 from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 
-from hybrid_retrieval import get_hybrid_retriever
-from reranker import reranker
+from backend.src.github_rag.retrieval.hybrid_retrieval import get_hybrid_retriever
+from backend.src.github_rag.retrieval.reranker import reranker
 
 from dotenv import load_dotenv
 
-load_dotenv("./config.env")
+load_dotenv("backend/config.env")
 
 
 # =====================================================
@@ -97,6 +96,8 @@ def answer_question(query):
 
     # Step 1: Retrieve documents using hybrid retrieval
     retrieved_docs = retriever.invoke(query)
+    for doc in retrieved_docs:
+      print("METADATA:", doc.metadata)
 
     if not retrieved_docs:
         return "No relevant information found in the repository."
@@ -111,11 +112,19 @@ def answer_question(query):
     if not reranked_docs:
         return "No relevant information found in the repository."
 
+    top_sources = reranker.get_top_sources(
+       reranked_docs,
+        top_k=3
+    )
+
+
     # Step 3: Prepare context using reranked documents
     context = "\n\n".join(
-        f"Source: {doc.metadata}\n{doc.page_content}"
-        for doc in reranked_docs
+        f"Source: {doc.metadata.get('file_path', 'Unknown')}\n"
+        f"{doc.page_content}"
+        for doc, score in reranked_docs
     )
+
 
     # Step 4: Generate answer
     response = chain.invoke({
@@ -123,4 +132,7 @@ def answer_question(query):
         "context": context
     })
 
-    return response
+    return {
+        "answer": response,
+        "sources": top_sources
+    }

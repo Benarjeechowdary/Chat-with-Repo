@@ -1,6 +1,6 @@
 
 from document_processing import main as process_documents
-from embedding_model import embedding
+from backend.src.github_rag.embeddings.embedding_model import embedding
 from langchain_chroma import Chroma
 
 from pathlib import Path

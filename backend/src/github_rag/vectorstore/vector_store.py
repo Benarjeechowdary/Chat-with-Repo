@@ -1,5 +1,5 @@
 from langchain_chroma import Chroma
-from embedding_model import embedding
+from backend.src.github_rag.embeddings.embedding_model import embedding
 
 DB_PATH = "./chroma_db"
 COLLECTION_NAME = "github_repositories"
