@@ -14,11 +14,11 @@ CHUNK_PATH = "./chunks.pkl"
 COLLECTION_NAME = "github_repositories"
 
 
-def ingest_documents():
+def ingest_documents(chunks):
 
     print("\nProcessing repository documents...")
 
-    chunks = process_documents()
+    
 
     print(f"Total chunks received: {len(chunks)}")
 

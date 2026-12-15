@@ -1,4 +1,7 @@
 from backend.src.github_rag.generation.rag_chain import answer_question
+from backend.src.github_rag.ingestion.github_repo_ingestion import ingest_repository
+from backend.src.github_rag.ingestion.document_processing import main as process
+from backend.src.github_rag.ingestion.ingest import ingest_documents
 
 
 def main():
@@ -6,6 +9,19 @@ def main():
     print("\n===================================")
     print("   GITHUB REPOSITORY RAG ASSISTANT")
     print("===================================")
+
+    input="enter the repository url: "
+    print("Getting files and data from the repository url..")
+    print()
+    data =ingest_repository(input)
+    print("Converting the data into langchain document objects and creating chunks of the content")
+    print()
+    chunks=process(data)
+    print("converting chunks into embeddings and storing in vector store")
+    print()
+    ingest_documents(chunks)
+    print("Git hub repository ingestion completed!!")
+
 
     while True:
 
