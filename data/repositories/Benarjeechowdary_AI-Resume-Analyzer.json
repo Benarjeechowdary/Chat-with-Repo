@@ -1,0 +1,80 @@
+{
+  "metadata": {
+    "owner": "Benarjeechowdary",
+    "name": "AI-Resume-Analyzer",
+    "description": null,
+    "default_branch": "main",
+    "language": "Python",
+    "stars": 0,
+    "size_kb": 9,
+    "html_url": "https://github.com/Benarjeechowdary/AI-Resume-Analyzer",
+    "updated_at": "2026-04-17T07:15:12Z"
+  },
+  "total_tree_entries": 15,
+  "total_eligible_files": 12,
+  "selected_files": 12,
+  "downloaded_files": 10,
+  "failed_files": [],
+  "documents": [
+    {
+      "path": "app/aggregator.py",
+      "sha": "535d17abed79c572729b894dd2491a1b9eac1bea",
+      "size": 2329,
+      "content": "from sklearn.metrics.pairwise import cosine_similarity\nfrom app.config import embed_model\nfrom langchain_huggingface import HuggingFaceEmbeddings\n\nfrom collections import Counter\n\n\ndef aggregate_results(results,job_role):\n    final = {\n        \"score\": 0,\n        \"strengths\": [],\n        \"weaknesses\": [],\n        \"missing\": [],\n        \"suggestions\": []\n    }\n\n    for r in results:\n        final[\"score\"] += r.score\n        final[\"strengths\"].extend(r.strengths)\n        final[\"weaknesses\"].extend(r.weaknesses)\n        final[\"missing\"].extend(r.missing)\n        final[\"suggestions\"].extend(r.suggestions)\n\n    final[\"score\"] = int(final[\"score\"] / len(results))\n    emb_model = HuggingFaceEmbeddings(model_name=embed_model)\n    job_embedding=emb_model.embed_query(job_role)\n\n    for key in [\"strengths\", \"weaknesses\", \"missing\", \"suggestions\"]:\n        items = final[key]\n\n        # Step 2: take top frequent\n        items = get_top_k(items, k=10)  # take more initially\n        items = remove_similar_items(items, emb_model)  # remove similar ones\n\n        # Step 3: rank by job relevance\n        \n        final[key] = rank_by_similarity(items, job_embedding, emb_model, 3)\n\n    return final\n\n\ndef compute_final_score(final, embedding_score):\n    return int((final[\"score\"] * 0.7) + (embedding_score * 100 * 0.3))\n\n\ndef get_top_k(items, k=3):\n    \n    counter = Counter(items)\n    return [item for item, _ in counter.most_common(k)]\n\n\n\ndef rank_by_similarity(items, job_embedding, emb_model, k=3):\n    item_embeddings = emb_model.embed_documents(items)\n    \n    scores = cosine_similarity(item_embeddings, [job_embedding]).flatten()\n    \n    ranked = sorted(zip(items, scores), key=lambda x: x[1], reverse=True)\n    \n    return [item for item, _ in ranked[:k]]\n\n\n\ndef remove_similar_items(items, emb_model, threshold=0.80):\n    embeddings = emb_model.embed_documents(items)\n    \n    filtered_items = []\n\n    for i, emb in enumerate(embeddings):\n        keep = True\n        \n        for kept_item in filtered_items:\n            kept_emb = emb_model.embed_query(kept_item)\n            sim = cosine_similarity([emb], [kept_emb])[0][0]\n            \n            if sim > threshold:\n                keep = False\n                break\n        \n        if keep:\n            filtered_items.append(items[i])\n\n    return filtered_items"
+    },
+    {
+      "path": "app/analyzer.py",
+      "sha": "f58769003144e9709f37db9dfc1f6bc95e8c94a5",
+      "size": 789,
+      "content": "from langchain_core.prompts import PromptTemplate\n\nPROMPT = PromptTemplate(\n    template=\"\"\"\nYou are an expert technical recruiter.\n\nEvaluate the following resume for the job role: {job_role}\n\nResume:\n{resume_text}\n\nIMPORTANT:\n- Return ONLY valid JSON\n- Each list must have only 3 points\n\nFormat:\n{{\n  \"score\": integer (0-95),\n  \"strengths\": [],\n  \"weaknesses\": [],\n  \"missing\": [],\n  \"suggestions\": []\n}}\n\"\"\",\n    input_variables=[\"job_role\", \"resume_text\"]\n)\n\ndef analyze_chunks(chunks, job_role, llm):\n    results = []\n\n    for chunk in chunks:\n        prompt = PROMPT.format(job_role=job_role, resume_text=chunk)\n        try:\n            res = llm.invoke(prompt)\n            results.append(res)\n        except Exception as e:\n            print(f\"Chunk failed: {e}\")\n\n    return results"
+    },
+    {
+      "path": "app/config.py",
+      "sha": "d45c5fc96f2eb198fa2f98e85c446596730d0bd3",
+      "size": 263,
+      "content": "from langchain_huggingface import HuggingFaceEmbeddings\nfrom langchain_groq import ChatGroq\nfrom dotenv import load_dotenv\n\nload_dotenv()\n\n\nembed_model=\"sentence-transformers/all-MiniLM-L6-v2\"\n\nGROQ_MODEL=\"llama-3.3-70b-versatile\"\n\nCHUNK_SIZE=500\nCHUNK_OVERLAP=50"
+    },
+    {
+      "path": "app/embeddings.py",
+      "sha": "ca2da235b5963167bf7f187ad68f4a7e43cfd45b",
+      "size": 453,
+      "content": "from langchain_huggingface import HuggingFaceEmbeddings\nfrom sklearn.metrics.pairwise import cosine_similarity\nfrom app.config import embed_model\n\nembed_model = HuggingFaceEmbeddings(model_name=embed_model)\n\ndef get_embedding_score(resume_text: str, job_role: str) -> float:\n    emb_text = embed_model.embed_query(resume_text)\n    emb_role = embed_model.embed_query(job_role)\n\n    score = cosine_similarity([emb_text], [emb_role])[0][0]\n    return score"
+    },
+    {
+      "path": "app/llm.py",
+      "sha": "c78bf41fa4e1c68e3fcfb4a48b8420aba1ba41b6",
+      "size": 203,
+      "content": "from langchain_groq import ChatGroq\nfrom app.config import GROQ_MODEL\nfrom app.schemas import Resume\n\ndef get_llm():\n    model = ChatGroq(model=GROQ_MODEL)\n    return model.with_structured_output(Resume)"
+    },
+    {
+      "path": "app/loader.py",
+      "sha": "d86b2890db8ab40dc40e26bea5378e1d018a2753",
+      "size": 478,
+      "content": "from langchain_community.document_loaders import PyPDFLoader,Docx2txtLoader\n\ndef load_document(file_path:str):\n    if file_path is None:\n        print('File path cannot be empty')\n    if file_path.endswith('.pdf'):\n        loader=PyPDFLoader(file_path=file_path)\n    elif file_path.endswith('.docx'):\n        loader=Docx2txtLoader(file_path=file_path)\n    else:\n        print('Invalid File Format')\n    \n    docs=loader.load()\n    return ' '.join([d.page_content for d in docs])"
+    },
+    {
+      "path": "app/schemas.py",
+      "sha": "823d96bbeb5985c3c0ccc3c7eda3d49e37e4258e",
+      "size": 223,
+      "content": "from pydantic import BaseModel,Field\nfrom typing import List\n\nclass Resume(BaseModel):\n    score: int = Field(ge=0, le=95)\n    strengths: List[str]\n    weaknesses: List[str]\n    missing: List[str]\n    suggestions: List[str]"
+    },
+    {
+      "path": "app/splitter.py",
+      "sha": "930b6f476d73ad7e532cbe26fae2d8330d487ce4",
+      "size": 290,
+      "content": "from langchain_text_splitters import RecursiveCharacterTextSplitter\nfrom app.config import CHUNK_SIZE,CHUNK_OVERLAP\n\ndef split_text(docs):\n\n    splitter=RecursiveCharacterTextSplitter(chunk_size=CHUNK_SIZE,chunk_overlap=CHUNK_OVERLAP)\n    chunks=splitter.split_text(docs)\n    return chunks\n"
+    },
+    {
+      "path": "main.py",
+      "sha": "ec28d2020804cdcfadffef7d855cbdcbc058266f",
+      "size": 1064,
+      "content": "from app.loader import load_document\nfrom app.splitter import split_text\nfrom app.llm import get_llm\nfrom app.analyzer import analyze_chunks\nfrom app.aggregator import aggregate_results, compute_final_score\nfrom app.embeddings import get_embedding_score\n\ndef main():\n    file_path = \"data/Benarjee_nalluri.pdf\"\n    job_role = \"ML Engineer\"\n\n    print(\"Loading document...\")\n    resume_text = load_document(file_path)\n\n    print(\"Splitting text...\")\n    chunks = split_text(resume_text)\n\n    print(\"Loading LLM...\")\n    llm = get_llm()\n\n    print(\"Analyzing chunks...\")\n    results = analyze_chunks(chunks, job_role, llm)\n\n    if not results:\n        raise Exception(\"No valid LLM responses\")\n\n    print(\"Aggregating results...\")\n    final = aggregate_results(results)\n\n    print(\"Computing embedding score...\")\n    embedding_score = get_embedding_score(resume_text, job_role)\n\n    final_score = compute_final_score(final, embedding_score)\n    final[\"score\"] = final_score\n\n    print(\"\\n✅ FINAL RESULT:\\n\")\n    print(final)\n\n\nif __name__ == \"__main__\":\n    main()"
+    },
+    {
+      "path": "streamlit.py",
+      "sha": "cecea229fb8339792a324112e55f802fb4bc4d36",
+      "size": 2813,
+      "content": "import streamlit as st\nimport os\n\nfrom app.loader import load_document\nfrom app.splitter import split_text\nfrom app.llm import get_llm\nfrom app.analyzer import analyze_chunks\nfrom app.aggregator import aggregate_results, compute_final_score\nfrom app.embeddings import get_embedding_score\n\nst.set_page_config(page_title=\"AI Resume Optimizer\", layout=\"wide\")\n\nst.title(\"🚀 AI Resume Optimizer\")\n\n# Folder to store uploads\nDATA_PATH = \"data\"\nos.makedirs(DATA_PATH, exist_ok=True)\n\n# UI Inputs\nuploaded_file = st.file_uploader(\"📄 Upload your Resume\", type=[\"pdf\", \"docx\"])\njob_role = st.text_input(\"💼 Enter Job Role (e.g., ML Engineer)\")\n\nanalyze_btn = st.button(\"Analyze Resume\")\n\n# ------------------------------\n# MAIN LOGIC\n# ------------------------------\n\nif analyze_btn:\n    if uploaded_file is None or job_role.strip() == \"\":\n        st.warning(\"Please upload resume and enter job role\")\n    else:\n        # Save file\n        file_path = os.path.join(DATA_PATH, uploaded_file.name)\n        with open(file_path, \"wb\") as f:\n            f.write(uploaded_file.getbuffer())\n\n        st.info(\"Processing... Please wait ⏳\")\n\n        try:\n            # Step 1: Load\n            resume_text = load_document(file_path)\n\n            # Step 2: Split\n            chunks = split_text(resume_text)\n\n            # Step 3: LLM\n            llm = get_llm()\n\n            # Step 4: Analyze\n            results = analyze_chunks(chunks, job_role, llm)\n\n            if not results:\n                st.error(\"Analysis failed. Try again.\")\n                st.stop()\n\n            # Step 5: Aggregate\n            final = aggregate_results(results,job_role)\n\n            # Step 6: Embedding score\n            embedding_score = get_embedding_score(resume_text, job_role)\n\n            final_score = compute_final_score(final, embedding_score)\n            final[\"score\"] = final_score\n\n            # ------------------------------\n            # DISPLAY RESULTS\n            # ------------------------------\n\n            st.success(\"✅ Analysis Complete\")\n\n            st.metric(\"📊 Resume Score\", f\"{final['score']} / 100\")\n\n            col1, col2 = st.columns(2)\n\n            with col1:\n                st.subheader(\"💪 Strengths\")\n                for s in final[\"strengths\"]:\n                    st.write(f\"✔ {s}\")\n\n                st.subheader(\"⚠ Weaknesses\")\n                for w in final[\"weaknesses\"]:\n                    st.write(f\"❌ {w}\")\n\n            with col2:\n                st.subheader(\"📉 Missing Skills\")\n                for m in final[\"missing\"]:\n                    st.write(f\"📌 {m}\")\n\n                st.subheader(\"🚀 Suggestions\")\n                for s in final[\"suggestions\"]:\n                    st.write(f\"👉 {s}\")\n\n        except Exception as e:\n            st.error(f\"Error: {str(e)}\")"
+    }
+  ]
+}

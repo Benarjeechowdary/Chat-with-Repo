@@ -48,7 +48,7 @@ def load_repository_data(file_path):
 # 3. CONVERT FILES INTO LANGCHAIN DOCUMENTS
 # =====================================================
 
-def create_documents(data):
+def create_documents(data,user_id,repo_id):
 
     metadata = data["metadata"]
 
@@ -75,7 +75,9 @@ def create_documents(data):
                 "file_path": file_path,
                 "file_sha": file["sha"],
                 "file_size": file["size"],
-                "file_extension": Path(file_path).suffix.lower()
+                "file_extension": Path(file_path).suffix.lower(),
+                'user_id':user_id,
+                'repo_id':repo_id
             }
         )
 
@@ -154,6 +156,8 @@ def chunk_documents(documents):
         file_path = document.metadata["file_path"]
 
         extension = document.metadata["file_extension"]
+        user_id=document.metadata['user_id']
+        repo_id=document.metadata['repo_id']
 
         splitter = get_splitter(file_path)
 
@@ -165,7 +169,7 @@ def chunk_documents(documents):
 
             # Unique chunk identifier
             chunk_id = hashlib.sha256(
-                f"{file_path}_{index}_{document.metadata['file_sha']}".encode()
+                f"{file_path}_{index}_{document.metadata['file_sha']}_{user_id}_{repo_id}".encode()
             ).hexdigest()
 
             chunk.metadata["chunk_id"] = chunk_id
@@ -208,41 +212,51 @@ def chunk_documents(documents):
 # 7. EXECUTION
 # =====================================================
 
+<<<<<<< HEAD
 def main(repository_data):
 
     # repository_data = load_repository_data(INPUT_FILE)
+=======
+# def main():
 
-    documents = create_documents(repository_data)
+#     repository_data = load_repository_data(INPUT_FILE)
+>>>>>>> 081a729163ac611b5b0ddbfd7b83c0b89f6b7707
 
-    chunks = chunk_documents(documents)
+#     documents = create_documents(repository_data)
 
-    print("\n========== SAMPLE CHUNKS ==========")
+#     chunks = chunk_documents(documents)
 
-    for index, chunk in enumerate(chunks[:5]):
+#     print("\n========== SAMPLE CHUNKS ==========")
 
-        print(f"\nChunk {index + 1}")
+#     for index, chunk in enumerate(chunks[:5]):
 
-        print("File:", chunk.metadata["file_path"])
+#         print(f"\nChunk {index + 1}")
 
-        print("Chunk Index:", chunk.metadata["chunk_index"])
+#         print("File:", chunk.metadata["file_path"])
 
-        print("Chunk ID:", chunk.metadata["chunk_id"])
+#         print("Chunk Index:", chunk.metadata["chunk_index"])
 
-        print("Lines:",
-              chunk.metadata.get("start_line"),
-              "-",
-              chunk.metadata.get("end_line"))
+#         print("Chunk ID:", chunk.metadata["chunk_id"])
 
-        print("Symbols:", chunk.metadata["symbols"])
+#         print("Lines:",
+#               chunk.metadata.get("start_line"),
+#               "-",
+#               chunk.metadata.get("end_line"))
 
-        print("Content:")
-        print(chunk.page_content)
+#         print("Symbols:", chunk.metadata["symbols"])
 
-        print("-" * 60)
+#         print("Content:")
+#         print(chunk.page_content)
 
-    return chunks
+#         print("-" * 60)
+
+#     return chunks
 
 
 # if __name__ == "__main__":
 
+<<<<<<< HEAD
 #     chunks = main(repository_data)
+=======
+#     chunks = main()
+>>>>>>> 081a729163ac611b5b0ddbfd7b83c0b89f6b7707

@@ -2,10 +2,10 @@ from langchain_groq import ChatGroq
 from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 
-from backend.src.github_rag.retrieval.hybrid_retrieval import get_hybrid_retriever
 from backend.src.github_rag.retrieval.reranker import reranker
 
 from dotenv import load_dotenv
+from starlette.concurrency import run_in_threadpool
 
 load_dotenv("backend/config.env")
 
@@ -60,6 +60,9 @@ Instructions:
 Context:
 {context}
 
+Previous conversation:
+{conversation_history}
+
 Question:
 {query}
 
@@ -85,17 +88,31 @@ chain = prompt | model | parser
 # 3. INITIALIZE RETRIEVER AND RERANKER
 # =====================================================
 
-retriever = get_hybrid_retriever()
 
 
 # =====================================================
 # 4. ANSWER QUESTION
 # =====================================================
 
-def answer_question(query):
+async def answer_question(
+    query: str,
+    retriever,
+    history: list[dict[str, str]] | None = None
+):
+    history = history or []
+    recent_user_questions = [
+        message["content"]
+        for message in history
+        if message["role"] == "user"
+    ][-2:]
+    retrieval_query = " ".join([*recent_user_questions, query])
+    conversation_history = "\n".join(
+        f"{message['role'].capitalize()}: {message['content']}"
+        for message in history
+    )
 
     # Step 1: Retrieve documents using hybrid retrieval
-    retrieved_docs = retriever.invoke(query)
+    retrieved_docs = await retriever.ainvoke(retrieval_query)
     for doc in retrieved_docs:
       print("METADATA:", doc.metadata)
 
@@ -103,7 +120,8 @@ def answer_question(query):
         return "No relevant information found in the repository."
 
     # Step 2: Rerank retrieved documents
-    reranked_docs = reranker.rerank(
+    reranked_docs = await run_in_threadpool(
+        reranker.rerank,
         query=query,
         documents=retrieved_docs,
         top_n=5
@@ -127,9 +145,10 @@ def answer_question(query):
 
 
     # Step 4: Generate answer
-    response = chain.invoke({
+    response = await chain.ainvoke({
         "query": query,
-        "context": context
+        "context": context,
+        "conversation_history": conversation_history or "(No previous messages)"
     })
 
     return {
