@@ -212,15 +212,9 @@ def chunk_documents(documents):
 # 7. EXECUTION
 # =====================================================
 
-<<<<<<< HEAD
-def main(repository_data):
-
-    # repository_data = load_repository_data(INPUT_FILE)
-=======
 # def main():
 
 #     repository_data = load_repository_data(INPUT_FILE)
->>>>>>> 081a729163ac611b5b0ddbfd7b83c0b89f6b7707
 
 #     documents = create_documents(repository_data)
 
@@ -255,8 +249,4 @@ def main(repository_data):
 
 # if __name__ == "__main__":
 
-<<<<<<< HEAD
-#     chunks = main(repository_data)
-=======
 #     chunks = main()
->>>>>>> 081a729163ac611b5b0ddbfd7b83c0b89f6b7707
