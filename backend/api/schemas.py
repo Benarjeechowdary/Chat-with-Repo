@@ -1,44 +1,74 @@
-from typing import Any, Literal
+from __future__ import annotations
 
-from pydantic import BaseModel,Field,EmailStr,ConfigDict,HttpUrl,field_validator
 import uuid
 from datetime import datetime
+from typing import Any, Literal
 
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl, field_validator
 
 
 class UserBase(BaseModel):
-    email:EmailStr
-    password:str=Field(min_length=8)
+    email: EmailStr
+    password: str = Field(min_length=8)
 
 
 class UserCreate(UserBase):
     pass
 
+
 class UserResponse(BaseModel):
-    model_config=ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True)
 
-    id:uuid.UUID
-    email:EmailStr
-    created_at:datetime
+    id: uuid.UUID
+    email: EmailStr
+    created_at: datetime
 
 
-class RepositoryBase(BaseModel):
-    owner:str
-    repo:str
-    description:str | None = None
-    branch:str
-    repo_url:str
-    language:str | None=None
-    repo_size:int
+class RepositoryRequest(BaseModel):
+    repo_url: HttpUrl
 
+    @field_validator("repo_url")
+    @classmethod
+    def validate_github_url(cls, value: HttpUrl) -> HttpUrl:
+        if value.host != "github.com":
+            raise ValueError("Only GitHub URLs are allowed")
+
+        parts = [part for part in (value.path or "").strip("/").split("/") if part]
+
+        if len(parts) != 2:
+            raise ValueError("Enter a valid GitHub repository URL")
+
+        return value
+
+
+class RepositoryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    owner: str
+    name: str
+    description: str | None = None
+    repo_url: str
+    language: str | None = None
+    stargazers_count: int = 0
+    size_kb: int = 0
+    default_branch: str | None = None
+    commit_sha: str | None = None
+    status: Literal["pending", "processing", "ready", "failed"] = "pending"
+    total_chunks: int = 0
+    error_message: str | None = None
+    created_at: datetime
+    indexed_at: datetime | None = None
 
 
 class ConversationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    conversation_id: str
-    user_id: str
-    repo_id: str
+    id: uuid.UUID
+    user_id: uuid.UUID
+    repository_id: uuid.UUID
+    title: str
     created_at: datetime
     updated_at: datetime
 
@@ -58,58 +88,30 @@ class MessageCreate(BaseModel):
 class MessageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    message_id: str
-    conversation_id: str
-    order_index: int
+    id: uuid.UUID
+    conversation_id: uuid.UUID
     role: Literal["user", "assistant"]
     content: str
-    sources: list[dict[str, Any]] | None
+    sources: list[dict[str, Any]] | None = None
     created_at: datetime
 
 
 class ChatTurnResponse(BaseModel):
-    conversation_id: str
+    conversation_id: uuid.UUID
     user_message: MessageResponse
     assistant_message: MessageResponse
 
 
-class RepositoryRequest(BaseModel):
-    
-    repo_url: HttpUrl
-
-    @field_validator("repo_url")
-    @classmethod
-    def validate_github_url(cls, value):
-
-        if value.host != "github.com":
-            raise ValueError("Only GitHub URLs are allowed")
-
-        parts = value.path.strip("/").split("/")
-
-        if len(parts) != 2 or not all(parts):
-            raise ValueError("Enter a valid GitHub repository URL")
-
-        return value
-
-
-class RepositoryResponse(RepositoryBase):
-    model_config=ConfigDict(from_attributes=True)
-
-    repo_id:str
-    user_id:str
-    conversation_id: str | None = None
-    date_posted:datetime
-
-
 class LoginBase(BaseModel):
-    email:EmailStr
+    email: EmailStr
+
 
 class LoginUser(LoginBase):
-    password:str=Field(min_length=8)
+    password: str = Field(min_length=8)
+
 
 class LoginResponse(LoginBase):
     id: uuid.UUID
     access_token: str
     token_type: str = "bearer"
     expires_in: int
-

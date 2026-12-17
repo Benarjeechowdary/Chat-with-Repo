@@ -1,157 +1,330 @@
 from __future__ import annotations
 
-from sqlalchemy.orm import mapped_column,Mapped,relationship
+import uuid
+
 from sqlalchemy import (
     CheckConstraint,
+    Column,
     DateTime,
     ForeignKey,
     Integer,
-    Index,
     JSON,
     String,
-    UniqueConstraint
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+    text,
 )
-import uuid
-from datetime import datetime
-from zoneinfo import ZoneInfo
-from typing import Any
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import relationship
+
 from backend.api.database import Base
 
-class User(Base):
-    __tablename__="users"
-    id:Mapped[str]=mapped_column(String,primary_key=True,default=lambda : str(uuid.uuid4()))
-    email:Mapped[str]=mapped_column(String,nullable=False,unique=True,index=True)
-    password:Mapped[str]=mapped_column(String,nullable=False)
-    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),
-                                              default=lambda: datetime.now(ZoneInfo("Asia/Kolkata")),
-    nullable=False)
+JSON_TYPE = JSON().with_variant(JSONB(), "postgresql")
 
-    repos:Mapped[list[Repository]]=relationship(back_populates="main_user",
-                                                 cascade="all, delete-orphan")
-    conversations: Mapped[list[Conversation]] = relationship(
+
+# =====================================================
+# 1. USERS
+# =====================================================
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    email = Column(
+        String(255),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
+    password_hash = Column(
+        String(255),
+        nullable=False,
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    repositories = relationship(
+        "Repository",
         back_populates="user",
-        cascade="all, delete-orphan"
+        cascade="all, delete-orphan",
+    )
+    conversations = relationship(
+        "Conversation",
+        back_populates="user",
+        cascade="all, delete-orphan",
     )
 
 
+# =====================================================
+# 2. REPOSITORIES
+# =====================================================
+
 class Repository(Base):
-    __tablename__="repositories"
+    __tablename__ = "repositories"
     __table_args__ = (
         UniqueConstraint(
             "user_id",
             "owner",
-            "repo",
-            name="unique_user_repository"
+            "name",
+            name="uq_user_owner_repo_name",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'ready', 'failed')",
+            name="check_repository_status",
         ),
     )
 
-    repo_id:Mapped[str]=mapped_column(String,primary_key=True,default=lambda: str(uuid.uuid4()))
-    owner:Mapped[str]=mapped_column(String,nullable=False)
-    repo:Mapped[str]=mapped_column(String,nullable=False)
-    description:Mapped[str | None]=mapped_column(String)
-    branch:Mapped[str]=mapped_column(String,nullable=False)
-    repo_size:Mapped[int]=mapped_column(Integer,nullable=False)
-    language:Mapped[str | None]=mapped_column(String,default=None)
-    repo_url:Mapped[str]=mapped_column(String,nullable=False)
-    user_id:Mapped[str]=mapped_column(ForeignKey('users.id'),index=True,nullable=False)
-    date_posted:Mapped[datetime]=mapped_column(DateTime(timezone=True),nullable=False,
-                                               default=lambda :datetime.now(ZoneInfo("Asia/Kolkata")))
+    id = Column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    user_id = Column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    repo_url = Column(
+        Text,
+        nullable=False,
+    )
+    owner = Column(
+        String(255),
+        nullable=False,
+    )
+    name = Column(
+        String(255),
+        nullable=False,
+    )
+    description = Column(Text)
+    github_metadata = Column(
+        JSON_TYPE,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'"),
+    )
+    language = Column(String(100))
+    stargazers_count = Column(
+        Integer,
+        default=0,
+        nullable=False,
+        server_default="0",
+    )
+    size_kb = Column(
+        Integer,
+        default=0,
+        nullable=False,
+        server_default="0",
+    )
+    github_updated_at = Column(DateTime(timezone=True))
+    default_branch = Column(String(255))
+    commit_sha = Column(String(100))
 
-    main_user:Mapped[User]=relationship(back_populates="repos")
-    conversation: Mapped[Conversation | None] = relationship(
+    # Current high-level ingestion state of the repository
+    status = Column(
+        String(30),
+        default="pending",
+        nullable=False,
+        server_default=text("'pending'"),
+    )
+    total_chunks = Column(
+        Integer,
+        default=0,
+        nullable=False,
+        server_default="0",
+    )
+    error_message = Column(Text)
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    indexed_at = Column(DateTime(timezone=True))
+
+    user = relationship(
+        "User",
+        back_populates="repositories",
+    )
+    conversation = relationship(
+        "Conversation",
+        back_populates="repository",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+    ingestion_jobs = relationship(
+        "IngestionJob",
         back_populates="repository",
         cascade="all, delete-orphan",
-        uselist=False,
-        lazy="raise"
     )
 
-    @property
-    def conversation_id(self) -> str | None:
-        if self.conversation is None:
-            return None
-        return self.conversation.conversation_id
 
+# =====================================================
+# 3. CONVERSATIONS
+# =====================================================
 
 class Conversation(Base):
     __tablename__ = "conversations"
-    __table_args__ = (
-        Index(
-            "uq_conversations_repo_id",
-            "repo_id",
-            unique=True
-        ),
-    )
 
-    conversation_id: Mapped[str] = mapped_column(
-        String,
+    id = Column(
+        Uuid(as_uuid=True),
         primary_key=True,
-        default=lambda: str(uuid.uuid4())
+        default=uuid.uuid4,
     )
-    user_id: Mapped[str] = mapped_column(
+    user_id = Column(
+        Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
-        index=True
+        index=True,
     )
-    repo_id: Mapped[str] = mapped_column(
-        ForeignKey("repositories.repo_id", ondelete="CASCADE"),
+    repository_id = Column(
+        Uuid(as_uuid=True),
+        ForeignKey("repositories.id", ondelete="CASCADE"),
         nullable=False,
-        index=True
+        unique=True,
     )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        default=lambda: datetime.now(ZoneInfo("Asia/Kolkata")),
-        nullable=False
+    title = Column(
+        String(255),
+        nullable=False,
     )
-    updated_at: Mapped[datetime] = mapped_column(
+    created_at = Column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(ZoneInfo("Asia/Kolkata")),
-        onupdate=lambda: datetime.now(ZoneInfo("Asia/Kolkata")),
-        nullable=False
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
     )
 
-    user: Mapped[User] = relationship(back_populates="conversations")
-    repository: Mapped[Repository] = relationship(
-        back_populates="conversation"
+    user = relationship(
+        "User",
+        back_populates="conversations",
     )
-    messages: Mapped[list[Message]] = relationship(
+    repository = relationship(
+        "Repository",
+        back_populates="conversation",
+    )
+    messages = relationship(
+        "Message",
         back_populates="conversation",
         cascade="all, delete-orphan",
-        order_by="Message.order_index"
+        order_by="Message.created_at",
     )
 
+
+# =====================================================
+# 4. MESSAGES
+# =====================================================
 
 class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
         CheckConstraint(
             "role IN ('user', 'assistant')",
-            name="check_message_role"
+            name="check_message_role",
         ),
     )
 
-    message_id: Mapped[str] = mapped_column(
-        String,
+    id = Column(
+        Uuid(as_uuid=True),
         primary_key=True,
-        default=lambda: str(uuid.uuid4())
+        default=uuid.uuid4,
     )
-    conversation_id: Mapped[str] = mapped_column(
-        ForeignKey("conversations.conversation_id", ondelete="CASCADE"),
+    conversation_id = Column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
         nullable=False,
-        index=True
+        index=True,
     )
-    order_index: Mapped[int] = mapped_column(Integer, nullable=False)
-    role: Mapped[str] = mapped_column(String(16), nullable=False)
-    content: Mapped[str] = mapped_column(String, nullable=False)
-    sources: Mapped[list[dict[str, Any]] | None] = mapped_column(
-        JSON,
-        nullable=True
+    role = Column(
+        String(20),
+        nullable=False,
     )
-    created_at: Mapped[datetime] = mapped_column(
+    content = Column(
+        Text,
+        nullable=False,
+    )
+    # Populated on assistant turns with retrieved file/chunk citations
+    sources = Column(
+        JSON_TYPE,
+        nullable=True,
+    )
+    created_at = Column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(ZoneInfo("Asia/Kolkata")),
-        nullable=False
+        server_default=func.now(),
+        nullable=False,
     )
 
-    conversation: Mapped[Conversation] = relationship(
-        back_populates="messages"
+    conversation = relationship(
+        "Conversation",
+        back_populates="messages",
+    )
+
+
+# =====================================================
+# 5. INGESTION JOBS
+# =====================================================
+
+class IngestionJob(Base):
+    __tablename__ = "ingestion_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'completed', 'failed')",
+            name="check_ingestion_status",
+        ),
+    )
+
+    id = Column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    repository_id = Column(
+        Uuid(as_uuid=True),
+        ForeignKey("repositories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    status = Column(
+        String(30),
+        default="pending",
+        nullable=False,
+        server_default=text("'pending'"),
+    )
+    total_files = Column(
+        Integer,
+        default=0,
+        nullable=False,
+        server_default="0",
+    )
+    processed_files = Column(
+        Integer,
+        default=0,
+        nullable=False,
+        server_default="0",
+    )
+    error_message = Column(Text)
+    started_at = Column(DateTime(timezone=True))
+    completed_at = Column(DateTime(timezone=True))
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    repository = relationship(
+        "Repository",
+        back_populates="ingestion_jobs",
     )
