@@ -48,7 +48,7 @@ def load_repository_data(file_path):
 # 3. CONVERT FILES INTO LANGCHAIN DOCUMENTS
 # =====================================================
 
-def create_documents(data):
+def create_documents(data,user_id,repo_id):
 
     metadata = data["metadata"]
 
@@ -75,7 +75,9 @@ def create_documents(data):
                 "file_path": file_path,
                 "file_sha": file["sha"],
                 "file_size": file["size"],
-                "file_extension": Path(file_path).suffix.lower()
+                "file_extension": Path(file_path).suffix.lower(),
+                'user_id':user_id,
+                'repo_id':repo_id
             }
         )
 
@@ -154,6 +156,8 @@ def chunk_documents(documents):
         file_path = document.metadata["file_path"]
 
         extension = document.metadata["file_extension"]
+        user_id=document.metadata['user_id']
+        repo_id=document.metadata['repo_id']
 
         splitter = get_splitter(file_path)
 
@@ -165,7 +169,7 @@ def chunk_documents(documents):
 
             # Unique chunk identifier
             chunk_id = hashlib.sha256(
-                f"{file_path}_{index}_{document.metadata['file_sha']}".encode()
+                f"{file_path}_{index}_{document.metadata['file_sha']}_{user_id}_{repo_id}".encode()
             ).hexdigest()
 
             chunk.metadata["chunk_id"] = chunk_id
@@ -208,41 +212,41 @@ def chunk_documents(documents):
 # 7. EXECUTION
 # =====================================================
 
-def main():
+# def main():
 
-    repository_data = load_repository_data(INPUT_FILE)
+#     repository_data = load_repository_data(INPUT_FILE)
 
-    documents = create_documents(repository_data)
+#     documents = create_documents(repository_data)
 
-    chunks = chunk_documents(documents)
+#     chunks = chunk_documents(documents)
 
-    print("\n========== SAMPLE CHUNKS ==========")
+#     print("\n========== SAMPLE CHUNKS ==========")
 
-    for index, chunk in enumerate(chunks[:5]):
+#     for index, chunk in enumerate(chunks[:5]):
 
-        print(f"\nChunk {index + 1}")
+#         print(f"\nChunk {index + 1}")
 
-        print("File:", chunk.metadata["file_path"])
+#         print("File:", chunk.metadata["file_path"])
 
-        print("Chunk Index:", chunk.metadata["chunk_index"])
+#         print("Chunk Index:", chunk.metadata["chunk_index"])
 
-        print("Chunk ID:", chunk.metadata["chunk_id"])
+#         print("Chunk ID:", chunk.metadata["chunk_id"])
 
-        print("Lines:",
-              chunk.metadata.get("start_line"),
-              "-",
-              chunk.metadata.get("end_line"))
+#         print("Lines:",
+#               chunk.metadata.get("start_line"),
+#               "-",
+#               chunk.metadata.get("end_line"))
 
-        print("Symbols:", chunk.metadata["symbols"])
+#         print("Symbols:", chunk.metadata["symbols"])
 
-        print("Content:")
-        print(chunk.page_content)
+#         print("Content:")
+#         print(chunk.page_content)
 
-        print("-" * 60)
+#         print("-" * 60)
 
-    return chunks
+#     return chunks
 
 
-if __name__ == "__main__":
+# if __name__ == "__main__":
 
-    chunks = main()
+#     chunks = main()

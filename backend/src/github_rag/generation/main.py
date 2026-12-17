@@ -1,33 +1,34 @@
+import asyncio
+
 from backend.src.github_rag.generation.rag_chain import answer_question
-from backend.src.github_rag.ingestion.github_repo_ingestion import ingest_repository
-from backend.src.github_rag.ingestion.document_processing import main as process
-from backend.src.github_rag.ingestion.ingest import ingest_documents
+from backend.src.github_rag.retrieval.hybrid_retrieval import (
+    get_hybrid_retriever
+)
 
 
-def main():
-
+async def main():
     print("\n===================================")
     print("   GITHUB REPOSITORY RAG ASSISTANT")
     print("===================================")
 
-    input="enter the repository url: "
-    print("Getting files and data from the repository url..")
-    print()
-    data =ingest_repository(input)
-    print("Converting the data into langchain document objects and creating chunks of the content")
-    print()
-    chunks=process(data)
-    print("converting chunks into embeddings and storing in vector store")
-    print()
-    ingest_documents(chunks)
-    print("Git hub repository ingestion completed!!")
+    user_id = await asyncio.to_thread(input, "Enter user ID: ")
+    repo_id = await asyncio.to_thread(input, "Enter repository ID: ")
 
+    try:
+        retriever = await get_hybrid_retriever(user_id, repo_id)
+    except Exception as error:
+        print(f"\nUnable to load repository: {error}")
+        return
 
     while True:
+        query = (
+            await asyncio.to_thread(
+                input,
+                "\nAsk your question (type exit to quit): "
+            )
+        ).strip()
 
-        query = input("\nAsk your question (type exit to quit): ").strip()
-
-        if query.lower() in ["exit", "quit"]:
+        if query.lower() in {"exit", "quit"}:
             print("Thank you for using GitHub RAG Assistant!")
             break
 
@@ -36,17 +37,14 @@ def main():
             continue
 
         try:
-
             print("\nSearching repository...")
-
-            response = answer_question(query)
+            response = await answer_question(query, retriever)
 
             print("\n========== GENERATED ANSWER ==========")
             print(response)
-
-        except Exception as e:
-            print(f"\nError: {e}")
+        except Exception as error:
+            print(f"\nError: {error}")
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

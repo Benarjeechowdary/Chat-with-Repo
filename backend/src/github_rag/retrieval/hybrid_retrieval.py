@@ -1,21 +1,16 @@
 from langchain_classic.retrievers import EnsembleRetriever
 
-from backend.src.github_rag.vectorstore.vector_store import get_vectorstore
-from backend.src.github_rag.retrieval.keyword_retriever import get_keyword_retriever
+from backend.src.github_rag.vectorstore.vector_store import get_vector_retriever,get_bm25_retriever
 
 
-def get_hybrid_retriever():
+
+async def get_hybrid_retriever(user_id: str, repo_id: str):
 
     # Semantic retrieval
-    vectorstore = get_vectorstore()
-
-    vector_retriever = vectorstore.as_retriever(
-        search_type="similarity",
-        search_kwargs={"k": 15}
-    )
+    vector_retriever = get_vector_retriever(user_id,repo_id)
 
     # Keyword retrieval
-    keyword_retriever = get_keyword_retriever()
+    keyword_retriever = await get_bm25_retriever(user_id, repo_id)
 
     # Hybrid retrieval
     hybrid_retriever = EnsembleRetriever(
