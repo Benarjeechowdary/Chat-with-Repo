@@ -1,5 +1,5 @@
 
-from document_processing import main as process_documents
+from backend.src.github_rag.ingestion.document_processing import main as process_documents
 from backend.src.github_rag.embeddings.embedding_model import embedding
 from langchain_chroma import Chroma
 

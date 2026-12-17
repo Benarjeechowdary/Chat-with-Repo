@@ -10,10 +10,10 @@ def main():
     print("   GITHUB REPOSITORY RAG ASSISTANT")
     print("===================================")
 
-    input="enter the repository url: "
+    repo_url=input("enter the repository url: ")
     print("Getting files and data from the repository url..")
     print()
-    data =ingest_repository(input)
+    data =ingest_repository(repo_url)
     print("Converting the data into langchain document objects and creating chunks of the content")
     print()
     chunks=process(data)
