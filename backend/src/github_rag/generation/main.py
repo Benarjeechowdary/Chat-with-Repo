@@ -33,7 +33,6 @@ async def main():
     except Exception as error:
         print(f"\nUnable to load repository: {error}")
         return
-
     while True:
         query = (
             await asyncio.to_thread(
