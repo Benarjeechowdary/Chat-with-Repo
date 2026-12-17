@@ -1,3 +1,5 @@
+import asyncio
+
 from sqlalchemy import text
 
 from backend.database.database import (
@@ -15,43 +17,42 @@ from backend.database.models import (
 )
 
 
-def create_tables():
-
-    Base.metadata.create_all(bind=engine)
-    with engine.begin() as connection:
-        connection.execute(
+async def create_tables() -> None:
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+        await connection.execute(
             text(
                 "ALTER TABLE repositories "
                 "ADD COLUMN IF NOT EXISTS description TEXT"
             )
         )
-        connection.execute(
+        await connection.execute(
             text(
                 "ALTER TABLE repositories "
                 "ADD COLUMN IF NOT EXISTS github_metadata JSONB "
                 "NOT NULL DEFAULT '{}'::jsonb"
             )
         )
-        connection.execute(
+        await connection.execute(
             text(
                 "ALTER TABLE repositories "
                 "ADD COLUMN IF NOT EXISTS language VARCHAR(100)"
             )
         )
-        connection.execute(
+        await connection.execute(
             text(
                 "ALTER TABLE repositories "
                 "ADD COLUMN IF NOT EXISTS stargazers_count INTEGER "
                 "NOT NULL DEFAULT 0"
             )
         )
-        connection.execute(
+        await connection.execute(
             text(
                 "ALTER TABLE repositories "
                 "ADD COLUMN IF NOT EXISTS size_kb INTEGER NOT NULL DEFAULT 0"
             )
         )
-        connection.execute(
+        await connection.execute(
             text(
                 "ALTER TABLE repositories "
                 "ADD COLUMN IF NOT EXISTS github_updated_at TIMESTAMPTZ"
@@ -63,4 +64,4 @@ def create_tables():
 
 
 if __name__ == "__main__":
-    create_tables()
+    asyncio.run(create_tables())

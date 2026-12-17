@@ -51,12 +51,12 @@
         </form>
         <p class="workspace-status" data-ingest-status role="status" aria-live="polite"></p>
 
-        <div class="repository-picker">
-          <label for="repository-select">Your repositories</label>
-          <select id="repository-select" data-repository-select>
-            <option value="">Loading repositories…</option>
-          </select>
-        </div>
+        <section class="repository-picker" aria-labelledby="repository-list-heading">
+          <h2 id="repository-list-heading">Your repositories</h2>
+          <ul class="repository-list" data-repository-list aria-label="Ingested repositories">
+            <li class="repository-list-empty">Loading repositories…</li>
+          </ul>
+        </section>
         <p class="workspace-status" data-repository-status role="status" aria-live="polite"></p>
       </aside>
 

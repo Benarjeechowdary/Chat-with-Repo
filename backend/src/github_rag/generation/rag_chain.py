@@ -8,6 +8,7 @@ from backend.src.github_rag.retrieval.reranker import reranker
 from backend.src.github_rag.utils.project_paths import CONFIG_ENV_PATH
 from .source_info import extract_sources
 from dotenv import load_dotenv
+from starlette.concurrency import run_in_threadpool
 
 load_dotenv(CONFIG_ENV_PATH)
 
@@ -106,12 +107,12 @@ chain = prompt | model | parser
 # 4. ANSWER QUESTION
 # =====================================================
 
-def answer_question(query, retriever=None):
+async def answer_question(query, retriever=None):
     if retriever is None:
-        retriever = get_hybrid_retriever()
+        retriever = await get_hybrid_retriever()
 
     # Step 1: Retrieve documents using hybrid retrieval
-    retrieved_docs = retriever.invoke(query)
+    retrieved_docs = await retriever.ainvoke(query)
 
     if not retrieved_docs:
         return {
@@ -121,10 +122,11 @@ def answer_question(query, retriever=None):
         }
 
     # Step 2: Rerank retrieved documents
-    reranked_docs = reranker.rerank(
+    reranked_docs = await run_in_threadpool(
+        reranker.rerank,
         query=query,
         documents=retrieved_docs,
-        top_n=5
+        top_n=5,
     )
 
     if not reranked_docs:
@@ -144,9 +146,9 @@ def answer_question(query, retriever=None):
     )
 
     # Step 4: Generate answer
-    response = chain.invoke({
+    response = await chain.ainvoke({
         "query": query,
-        "context": context
+        "context": context,
     })
 
     # Step 5: Extract source attribution

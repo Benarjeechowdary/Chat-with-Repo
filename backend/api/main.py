@@ -1,5 +1,6 @@
 import os
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -10,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from .schemas import (
     AskQuestion,
     ConversationMessagesResponse,
@@ -23,7 +25,7 @@ from .schemas import (
 )
 from .password import hash_password,verify_password
 
-from backend.database.database import get_db
+from backend.database.database import engine, get_db
 from backend.database.models import (
     Conversation,
     IngestionJob,
@@ -32,13 +34,22 @@ from backend.database.models import (
     User,
 )
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from typing import Annotated
 
 
 
 
-app=FastAPI()
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        await engine.dispose()
+
+
+app = FastAPI(lifespan=lifespan)
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 templates = Jinja2Templates(directory=str(FRONTEND_DIR / "templates"))
@@ -190,9 +201,16 @@ def logout():
     return response
 
 
-def repository_response(repository: Repository) -> RepositoryResponse:
+def repository_response(
+    repository: Repository,
+    conversation: Conversation | None = None,
+) -> RepositoryResponse:
     conversation_id = (
-        repository.conversation.id if repository.conversation else None
+        conversation.id
+        if conversation is not None
+        else repository.conversation.id
+        if repository.conversation
+        else None
     )
     return RepositoryResponse(
         id=repository.id,
@@ -211,16 +229,19 @@ def repository_response(repository: Repository) -> RepositoryResponse:
 
 
 @app.post('/register',response_model=Register_Response)
-def register_user(user:Register_User,db:Annotated[Session,Depends(get_db)]):
+async def register_user(
+    user: Register_User,
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
 
     if user.password!=user.confirm_password:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,detail="passwords donot match")
 
-    hashed_password=hash_password(user.password)
+    hashed_password = await run_in_threadpool(hash_password, user.password)
     
     statement=select(User).where(User.email==user.email)
 
-    email_check=db.execute(statement).scalar_one_or_none()
+    email_check = (await db.execute(statement)).scalar_one_or_none()
 
     if email_check:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,detail="email already exists")
@@ -232,29 +253,31 @@ def register_user(user:Register_User,db:Annotated[Session,Depends(get_db)]):
 
     db.add(new_user)
 
-    db.commit()
-    db.refresh(new_user)
-
-    
-    
+    await db.commit()
+    await db.refresh(new_user)
 
     return new_user
     
 
 @app.post('/login')
-def login_user(user:Login,db:Annotated[Session,Depends(get_db)]):
+async def login_user(
+    user: Login,
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
 
     email=user.email
     query=select(User).where(User.email==email)
-    user_results=db.execute(query)
-
-    user_results = user_results.scalar_one_or_none()
+    user_results = (await db.execute(query)).scalar_one_or_none()
     
 
     if not user_results:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,detail="Invalid email or password")
     
-    password_verification=verify_password(user.password,user_results.password_hash)
+    password_verification = await run_in_threadpool(
+        verify_password,
+        user.password,
+        user_results.password_hash,
+    )
     
     if password_verification:
         token = jwt.encode(
@@ -283,16 +306,17 @@ def login_user(user:Login,db:Annotated[Session,Depends(get_db)]):
 
 
 @app.get("/repositories", response_model=list[RepositoryResponse])
-def list_repositories(
+async def list_repositories(
     request: Request,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
     user_id = authenticated_user_id(request)
-    repositories = db.execute(
+    repositories = (await db.execute(
         select(Repository)
+        .options(selectinload(Repository.conversation))
         .where(Repository.user_id == user_id)
         .order_by(Repository.created_at.desc())
-    ).scalars().all()
+    )).scalars().all()
     return [repository_response(repository) for repository in repositories]
 
 
@@ -300,10 +324,10 @@ def list_repositories(
     "/repo_ingest",
     response_model=RepositoryIngestionResponse,
 )
-def ingest_repo(
+async def ingest_repo(
     repo: Project,
     request: Request,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
     from backend.api.services.repository_chat import (
         collection_name_for_repository,
@@ -316,13 +340,13 @@ def ingest_repo(
     owner = path_parts[0]
     name = path_parts[1].removesuffix(".git")
 
-    repository = db.execute(
+    repository = (await db.execute(
         select(Repository).where(
             Repository.user_id == user_id,
             func.lower(Repository.owner) == owner.lower(),
             func.lower(Repository.name) == name.lower(),
         )
-    ).scalar_one_or_none()
+    )).scalar_one_or_none()
     if repository is not None and repository.status == "processing":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -337,7 +361,7 @@ def ingest_repo(
             name=name,
         )
         db.add(repository)
-        db.flush()
+        await db.flush()
     else:
         repository.status = "processing"
         repository.error_message = None
@@ -349,28 +373,26 @@ def ingest_repo(
         started_at=datetime.now(timezone.utc),
     )
     db.add(ingestion_job)
-    db.commit()
-    db.refresh(repository)
-    db.refresh(ingestion_job)
+    await db.commit()
 
     repository_id = repository.id
     ingestion_job_id = ingestion_job.id
     collection_name = collection_name_for_repository(repository.id)
     try:
-        repository_data, total_chunks = ingest_repository_content(
+        repository_data, total_chunks = await ingest_repository_content(
             url,
             collection_name,
         )
     except Exception as error:
-        db.rollback()
-        repository = db.get(Repository, repository_id)
-        ingestion_job = db.get(IngestionJob, ingestion_job_id)
+        await db.rollback()
+        repository = await db.get(Repository, repository_id)
+        ingestion_job = await db.get(IngestionJob, ingestion_job_id)
         repository.status = "failed"
         repository.error_message = str(error)
         ingestion_job.status = "failed"
         ingestion_job.error_message = str(error)
         ingestion_job.completed_at = datetime.now(timezone.utc)
-        db.commit()
+        await db.commit()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Repository ingestion failed: {error}",
@@ -405,11 +427,11 @@ def ingest_repo(
     ingestion_job.total_chunks = total_chunks
     ingestion_job.completed_at = datetime.now(timezone.utc)
 
-    conversation = db.execute(
+    conversation = (await db.execute(
         select(Conversation).where(
             Conversation.repository_id == repository.id
         )
-    ).scalar_one_or_none()
+    )).scalar_one_or_none()
     if conversation is None:
         conversation = Conversation(
             user_id=user_id,
@@ -418,13 +440,13 @@ def ingest_repo(
         )
         db.add(conversation)
 
-    db.commit()
-    db.refresh(repository)
-    db.refresh(ingestion_job)
-    db.refresh(conversation)
+    await db.commit()
+    await db.refresh(repository)
+    await db.refresh(ingestion_job)
+    await db.refresh(conversation)
 
     return RepositoryIngestionResponse(
-        repository=repository_response(repository),
+        repository=repository_response(repository, conversation),
         ingestion_id=ingestion_job.id,
         message=(
             "Ingestion completed. You can now ask questions about this repository."
@@ -436,18 +458,20 @@ def ingest_repo(
     "/repositories/{repository_id}/messages",
     response_model=ConversationMessagesResponse,
 )
-def get_repository_messages(
+async def get_repository_messages(
     repository_id: uuid.UUID,
     request: Request,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
     user_id = authenticated_user_id(request)
-    repository = db.execute(
-        select(Repository).where(
+    repository = (await db.execute(
+        select(Repository)
+        .options(selectinload(Repository.conversation))
+        .where(
             Repository.id == repository_id,
             Repository.user_id == user_id,
         )
-    ).scalar_one_or_none()
+    )).scalar_one_or_none()
     if repository is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -459,11 +483,11 @@ def get_repository_messages(
             detail="Repository ingestion has not completed.",
         )
 
-    messages = db.execute(
+    messages = (await db.execute(
         select(Message)
         .where(Message.conversation_id == repository.conversation.id)
         .order_by(Message.created_at)
-    ).scalars().all()
+    )).scalars().all()
     return ConversationMessagesResponse(
         conversation_id=repository.conversation.id,
         messages=messages,
@@ -474,11 +498,11 @@ def get_repository_messages(
     "/repositories/{repository_id}/questions",
     response_model=QuestionResponse,
 )
-def ask_repository_question(
+async def ask_repository_question(
     repository_id: uuid.UUID,
     question: AskQuestion,
     request: Request,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
     from backend.api.services.repository_chat import (
         answer_repository_question,
@@ -492,12 +516,14 @@ def ask_repository_question(
             detail="Question cannot be blank.",
         )
 
-    repository = db.execute(
-        select(Repository).where(
+    repository = (await db.execute(
+        select(Repository)
+        .options(selectinload(Repository.conversation))
+        .where(
             Repository.id == repository_id,
             Repository.user_id == user_id,
         )
-    ).scalar_one_or_none()
+    )).scalar_one_or_none()
     if repository is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -509,8 +535,11 @@ def ask_repository_question(
             detail="Repository ingestion has not completed.",
         )
 
+    conversation_id = repository.conversation.id
+    await db.rollback()
+
     try:
-        answer = answer_repository_question(repository.id, prompt)
+        answer = await answer_repository_question(repository_id, prompt)
     except Exception as error:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -519,24 +548,27 @@ def ask_repository_question(
 
     message_time = datetime.now(timezone.utc)
     user_message = Message(
-        conversation_id=repository.conversation.id,
+        conversation_id=conversation_id,
         role="user",
         content=prompt,
         sources=[],
         created_at=message_time,
     )
     assistant_message = Message(
-        conversation_id=repository.conversation.id,
+        conversation_id=conversation_id,
         role="assistant",
         content=answer["answer"],
         sources=answer.get("sources", []),
         created_at=message_time + timedelta(microseconds=1),
     )
-    repository.conversation.updated_at = datetime.now(timezone.utc)
+    conversation = (await db.execute(
+        select(Conversation).where(Conversation.id == conversation_id)
+    )).scalar_one()
+    conversation.updated_at = datetime.now(timezone.utc)
     db.add_all([user_message, assistant_message])
-    db.commit()
-    db.refresh(user_message)
-    db.refresh(assistant_message)
+    await db.commit()
+    await db.refresh(user_message)
+    await db.refresh(assistant_message)
 
     return QuestionResponse(
         user_message=user_message,

@@ -84,7 +84,7 @@ if (repoChat) {
   const ingestForm = repoChat.querySelector("[data-ingest-form]");
   const ingestStatus = repoChat.querySelector("[data-ingest-status]");
   const ingestButton = repoChat.querySelector("[data-ingest-submit]");
-  const repositorySelect = repoChat.querySelector("[data-repository-select]");
+  const repositoryList = repoChat.querySelector("[data-repository-list]");
   const repositoryStatus = repoChat.querySelector("[data-repository-status]");
   const chatTitle = repoChat.querySelector("[data-chat-title]");
   const readyLabel = repoChat.querySelector("[data-ready-label]");
@@ -93,6 +93,7 @@ if (repoChat) {
   const questionInput = questionForm.elements.namedItem("question");
   const questionButton = repoChat.querySelector("[data-question-submit]");
   const emptyState = repoChat.querySelector("[data-empty-state]");
+  const repositoriesById = new Map();
   let selectedRepositoryId = null;
 
   function setStatus(element, message, state) {
@@ -145,15 +146,21 @@ if (repoChat) {
 
   async function loadMessages(repositoryId) {
     selectedRepositoryId = repositoryId;
-    const repository = [...repositorySelect.options].find(
-      (option) => option.value === repositoryId,
-    );
-    const ready = repository?.dataset.status === "ready";
-    chatTitle.textContent = repository?.dataset.name || "Select a ready repository";
+    const repository = repositoriesById.get(repositoryId);
+    const ready = repository?.status === "ready";
+    chatTitle.textContent = repository
+      ? `${repository.owner}/${repository.name}`
+      : "Select a ready repository";
     readyLabel.textContent = ready ? "Repository ready" : "Not ready";
     readyLabel.dataset.state = ready ? "ready" : "pending";
     questionInput.disabled = !ready;
     questionButton.disabled = !ready;
+    repositoryList.querySelectorAll("[data-repository-id]").forEach((button) => {
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.repositoryId === repositoryId),
+      );
+    });
     messages.replaceChildren();
     if (!ready) {
       emptyState.hidden = false;
@@ -196,31 +203,66 @@ if (repoChat) {
       throw new Error(result.detail || "Could not load your repositories.");
     }
 
-    repositorySelect.replaceChildren();
-    if (result.length === 0) {
-      const option = document.createElement("option");
-      option.value = "";
-      option.textContent = "No repositories yet";
-      repositorySelect.append(option);
+    repositoriesById.clear();
+    repositoryList.replaceChildren();
+
+    const sortedRepositories = result.slice().sort(
+      (first, second) =>
+        Date.parse(second.created_at) - Date.parse(first.created_at),
+    );
+
+    if (sortedRepositories.length === 0) {
+      const emptyItem = document.createElement("li");
+      emptyItem.className = "repository-list-empty";
+      emptyItem.textContent = "No repositories yet";
+      repositoryList.append(emptyItem);
       await loadMessages("");
       return;
     }
 
-    result.forEach((repository) => {
-      const option = document.createElement("option");
-      option.value = repository.id;
-      option.textContent = `${repository.owner}/${repository.name} · ${repository.status}`;
-      option.dataset.status = repository.status;
-      option.dataset.name = `${repository.owner}/${repository.name}`;
-      repositorySelect.append(option);
+    sortedRepositories.forEach((repository) => {
+      repositoriesById.set(repository.id, repository);
+
+      const item = document.createElement("li");
+      item.className = "repository-list-item";
+
+      const button = document.createElement("button");
+      button.className = "repository-list-button";
+      button.type = "button";
+      button.dataset.repositoryId = repository.id;
+      button.setAttribute("aria-pressed", "false");
+
+      const name = document.createElement("span");
+      name.className = "repository-list-name";
+      name.textContent = `${repository.owner}/${repository.name}`;
+
+      const status = document.createElement("span");
+      status.className = "repository-list-status";
+      status.textContent = {
+        ready: "Ready",
+        processing: "Ingesting",
+        failed: "Failed",
+      }[repository.status] || "Not ready";
+      status.dataset.state = repository.status;
+
+      button.append(name, status);
+      button.addEventListener("click", () => {
+        loadMessages(repository.id);
+        window.history.replaceState(
+          null,
+          "",
+          `/chat?repository_id=${encodeURIComponent(repository.id)}`,
+        );
+      });
+      item.append(button);
+      repositoryList.append(item);
     });
 
-    const initialRepositoryId = result.some(
+    const initialRepositoryId = sortedRepositories.some(
       (repository) => repository.id === preferredRepositoryId,
     )
       ? preferredRepositoryId
-      : result[0].id;
-    repositorySelect.value = initialRepositoryId;
+      : sortedRepositories[0].id;
     await loadMessages(initialRepositoryId);
   }
 
@@ -253,17 +295,6 @@ if (repoChat) {
     } finally {
       ingestButton.disabled = false;
     }
-  });
-
-  repositorySelect.addEventListener("change", () => {
-    loadMessages(repositorySelect.value);
-    window.history.replaceState(
-      null,
-      "",
-      repositorySelect.value
-        ? `/chat?repository_id=${encodeURIComponent(repositorySelect.value)}`
-        : "/chat",
-    );
   });
 
   questionForm.addEventListener("submit", async (event) => {

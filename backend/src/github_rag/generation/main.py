@@ -1,66 +1,32 @@
-import pickle
+import asyncio
 import sys
 from pathlib import Path
+from uuid import UUID
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
-GENERATION_DIR = Path(__file__).resolve().parent
-
-for search_path in (PROJECT_ROOT, GENERATION_DIR):
-    if str(search_path) not in sys.path:
-        sys.path.insert(0, str(search_path))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 
-def ingest_repository_for_chat(repository_url):
-    from backend.src.github_rag.ingestion.github_repo_ingestion import (
-        ingest_repository,
-    )
-    from backend.src.github_rag.ingestion.document_processing import (
-        create_documents,
-        chunk_documents,
+async def ingest_repository_for_chat(repository_url):
+    from backend.api.services.repository_chat import (
+        answer_repository_question,
+        collection_name_for_repository,
+        ingest_repository_content,
     )
 
-    repository_data = ingest_repository(repository_url)
-    documents = create_documents(repository_data)
+    repository_id = UUID(int=0)
+    collection_name = collection_name_for_repository(repository_id)
+    await ingest_repository_content(repository_url, collection_name)
 
-    if not documents:
-        raise ValueError("The repository contains no supported text files.")
+    async def answer(query):
+        return await answer_repository_question(repository_id, query)
 
-    chunks = chunk_documents(documents)
-
-    if not chunks:
-        raise ValueError("No searchable chunks were created from the repository.")
-
-    from langchain_chroma import Chroma
-
-    from backend.src.github_rag.embeddings.embedding_model import embedding
-    from backend.src.github_rag.utils.project_paths import (
-        CHROMA_DB_PATH,
-        CHUNKS_PATH,
-    )
-    from backend.src.github_rag.vectorstore.vector_store import (
-        COLLECTION_NAME,
-        get_vectorstore,
-    )
-
-    get_vectorstore().delete_collection()
-
-    with CHUNKS_PATH.open("wb") as chunks_file:
-        pickle.dump(chunks, chunks_file)
-
-    Chroma.from_documents(
-        documents=chunks,
-        embedding=embedding,
-        collection_name=COLLECTION_NAME,
-        persist_directory=str(CHROMA_DB_PATH),
-    )
-
-    from backend.src.github_rag.generation.rag_chain import answer_question
-
-    return answer_question
+    return answer
 
 
-def main():
+async def main():
     print("\n===================================")
     print("   GITHUB REPOSITORY RAG ASSISTANT")
     print("===================================")
@@ -68,8 +34,11 @@ def main():
     answer_question = None
 
     while answer_question is None:
-        repository_url = input(
-            "\nPaste a public GitHub repository URL (or type exit to quit): "
+        repository_url = (
+            await asyncio.to_thread(
+                input,
+                "\nPaste a public GitHub repository URL (or type exit to quit): ",
+            )
         ).strip()
 
         if repository_url.lower() in {"exit", "quit"}:
@@ -82,14 +51,17 @@ def main():
 
         try:
             print("\nIngesting repository. Please wait...")
-            answer_question = ingest_repository_for_chat(repository_url)
+            answer_question = await ingest_repository_for_chat(repository_url)
             print("\nIngestion complete. Ask questions about this repository.")
         except Exception as error:
             print(f"\nRepository ingestion failed: {error}")
 
     while True:
-        query = input(
-            "\nAsk a question (type exit to quit): "
+        query = (
+            await asyncio.to_thread(
+                input,
+                "\nAsk a question (type exit to quit): ",
+            )
         ).strip()
 
         if query.lower() in {"exit", "quit"}:
@@ -102,7 +74,7 @@ def main():
 
         try:
             print("\nSearching the selected repository...")
-            response = answer_question(query)
+            response = await answer_question(query)
 
             print("\n========== GENERATED ANSWER ==========")
             print(response["answer"])
@@ -131,4 +103,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

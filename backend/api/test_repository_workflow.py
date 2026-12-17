@@ -2,7 +2,7 @@ import os
 import unittest
 from datetime import datetime, timezone
 from uuid import uuid4
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 os.environ.setdefault("JWT_SECRET_KEY", "test-only-signing-secret-with-32-chars")
 
@@ -23,6 +23,9 @@ class FakeResult:
     def scalar_one_or_none(self):
         return self.value
 
+    def scalar_one(self):
+        return self.value
+
     def scalars(self):
         return self
 
@@ -37,7 +40,7 @@ class FakeDatabase:
         self.conversations = []
         self.messages = []
 
-    def execute(self, statement):
+    async def execute(self, statement):
         model = statement.column_descriptions[0]["entity"]
         rows = {
             Repository: self.repositories,
@@ -78,20 +81,20 @@ class FakeDatabase:
         for instance in instances:
             self.add(instance)
 
-    def flush(self):
+    async def flush(self):
         pass
 
-    def commit(self):
+    async def commit(self):
         pass
 
-    def refresh(self, instance):
+    async def refresh(self, instance):
         if getattr(instance, "created_at", None) is None:
             instance.created_at = datetime.now(timezone.utc)
 
-    def rollback(self):
+    async def rollback(self):
         pass
 
-    def get(self, model, object_id):
+    async def get(self, model, object_id):
         rows = {
             Repository: self.repositories,
             IngestionJob: self.ingestion_jobs,
@@ -108,7 +111,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
         self.db = FakeDatabase()
         self.user_id = uuid4()
 
-        def override_get_db():
+        async def override_get_db():
             yield self.db
 
         main.app.dependency_overrides[get_db] = override_get_db
@@ -166,10 +169,12 @@ class RepositoryWorkflowTests(unittest.TestCase):
         with (
             patch(
                 "backend.api.services.repository_chat.ingest_repository_content",
+                new_callable=AsyncMock,
                 return_value=(repository_data, 6),
             ),
             patch(
                 "backend.api.services.repository_chat.answer_repository_question",
+                new_callable=AsyncMock,
                 return_value={"answer": "It is a test.", "sources": sources},
             ),
         ):
@@ -226,6 +231,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
     def test_ingestion_failure_is_recorded_without_creating_a_conversation(self):
         with patch(
             "backend.api.services.repository_chat.ingest_repository_content",
+            new_callable=AsyncMock,
             side_effect=ValueError("GitHub repository could not be read."),
         ):
             response = self.client.post(

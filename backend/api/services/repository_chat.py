@@ -1,14 +1,13 @@
 from uuid import UUID
 
+from starlette.concurrency import run_in_threadpool
+
 
 def collection_name_for_repository(repository_id: UUID) -> str:
     return f"github_repo_{repository_id.hex}"
 
 
-def ingest_repository_content(repo_url: str, collection_name: str):
-    from langchain_chroma import Chroma
-
-    from backend.src.github_rag.embeddings.embedding_model import embedding
+def _load_ingestion_dependencies():
     from backend.src.github_rag.ingestion.document_processing import (
         chunk_documents,
         create_documents,
@@ -16,57 +15,81 @@ def ingest_repository_content(repo_url: str, collection_name: str):
     from backend.src.github_rag.ingestion.github_repo_ingestion import (
         ingest_repository,
     )
-    from backend.src.github_rag.utils.project_paths import CHROMA_DB_PATH
     from backend.src.github_rag.vectorstore.vector_store import get_vectorstore
 
-    repository_data = ingest_repository(repo_url)
-    documents = create_documents(repository_data)
+    return ingest_repository, create_documents, chunk_documents, get_vectorstore
+
+
+async def ingest_repository_content(repo_url: str, collection_name: str):
+    (
+        ingest_repository,
+        create_documents,
+        chunk_documents,
+        get_vectorstore,
+    ) = await run_in_threadpool(_load_ingestion_dependencies)
+
+    repository_data = await ingest_repository(repo_url)
+    documents = await run_in_threadpool(create_documents, repository_data)
     if not documents:
         raise ValueError("The repository contains no supported text files.")
 
-    chunks = chunk_documents(documents)
+    chunks = await run_in_threadpool(chunk_documents, documents)
     if not chunks:
         raise ValueError("No searchable chunks were created from the repository.")
 
-    get_vectorstore(collection_name).delete_collection()
-    Chroma.from_documents(
-        documents=chunks,
-        embedding=embedding,
-        collection_name=collection_name,
-        persist_directory=str(CHROMA_DB_PATH),
-    )
+    vectorstore = await run_in_threadpool(get_vectorstore, collection_name)
+    await run_in_threadpool(vectorstore.delete_collection)
+
+    vectorstore = await run_in_threadpool(get_vectorstore, collection_name)
+    await vectorstore.aadd_documents(chunks)
+
     return repository_data, len(chunks)
 
 
-def answer_repository_question(
-    repository_id: UUID,
-    question: str,
-):
-    from langchain_core.documents import Document
-
+def _load_answer_dependencies():
+    from backend.src.github_rag.generation.rag_chain import answer_question
     from backend.src.github_rag.retrieval.hybrid_retrieval import (
         get_hybrid_retriever,
     )
     from backend.src.github_rag.vectorstore.vector_store import get_vectorstore
 
-    collection_name = collection_name_for_repository(repository_id)
-    stored_chunks = get_vectorstore(collection_name).get(
-        include=["documents", "metadatas"]
-    )
-    chunks = stored_chunks["documents"]
-    metadata = stored_chunks["metadatas"] or [{} for _ in chunks]
-    documents = [
+    return answer_question, get_hybrid_retriever, get_vectorstore
+
+
+def _build_documents(chunks, metadata):
+    from langchain_core.documents import Document
+
+    return [
         Document(page_content=content, metadata=chunk_metadata or {})
         for content, chunk_metadata in zip(chunks, metadata)
         if content
     ]
+
+
+async def answer_repository_question(
+    repository_id: UUID,
+    question: str,
+):
+    (
+        answer_question,
+        get_hybrid_retriever,
+        get_vectorstore,
+    ) = await run_in_threadpool(_load_answer_dependencies)
+
+    collection_name = collection_name_for_repository(repository_id)
+    vectorstore = await run_in_threadpool(get_vectorstore, collection_name)
+    stored_chunks = await run_in_threadpool(
+        vectorstore.get,
+        include=["documents", "metadatas"],
+    )
+    chunks = stored_chunks["documents"] or []
+    metadata = stored_chunks["metadatas"] or [{} for _ in chunks]
+    documents = await run_in_threadpool(_build_documents, chunks, metadata)
     if not documents:
         raise RuntimeError("No indexed repository content is available.")
 
-    retriever = get_hybrid_retriever(
+    retriever = await get_hybrid_retriever(
         collection_name=collection_name,
         documents=documents,
     )
-    from backend.src.github_rag.generation.rag_chain import answer_question
-
-    return answer_question(question, retriever=retriever)
+    return await answer_question(question, retriever=retriever)

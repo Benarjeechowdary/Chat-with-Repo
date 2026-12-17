@@ -112,10 +112,10 @@ class AuthRouteTests(unittest.TestCase):
                 return user
 
         class FakeDatabase:
-            def execute(self, statement):
+            async def execute(self, statement):
                 return QueryResult()
 
-        def override_get_db():
+        async def override_get_db():
             yield FakeDatabase()
 
         main.app.dependency_overrides[get_db] = override_get_db
