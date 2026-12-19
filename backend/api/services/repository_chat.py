@@ -56,6 +56,21 @@ def _load_answer_dependencies():
     return answer_question, get_hybrid_retriever, get_vectorstore
 
 
+def _load_vectorstore_dependency():
+    from backend.src.github_rag.vectorstore.vector_store import get_vectorstore
+
+    return get_vectorstore
+
+
+async def delete_repository_index(repository_id: UUID):
+    get_vectorstore = await run_in_threadpool(_load_vectorstore_dependency)
+    vectorstore = await run_in_threadpool(
+        get_vectorstore,
+        collection_name_for_repository(repository_id),
+    )
+    await run_in_threadpool(vectorstore.delete_collection)
+
+
 def _build_documents(chunks, metadata):
     from langchain_core.documents import Document
 

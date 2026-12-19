@@ -78,7 +78,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=frontend_origins,
     allow_credentials=True,
-    allow_methods=["POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type"],
 )
 
@@ -492,6 +492,43 @@ async def get_repository_messages(
         conversation_id=repository.conversation.id,
         messages=messages,
     )
+
+
+@app.delete("/repositories/{repository_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_repository(
+    repository_id: uuid.UUID,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    from backend.api.services.repository_chat import delete_repository_index
+
+    user_id = authenticated_user_id(request)
+    repository = (await db.execute(
+        select(Repository).where(
+            Repository.id == repository_id,
+            Repository.user_id == user_id,
+        )
+    )).scalar_one_or_none()
+    if repository is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Repository not found.",
+        )
+    if repository.status == "processing":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete a repository while ingestion is in progress.",
+        )
+
+    try:
+        await delete_repository_index(repository.id)
+    except Exception as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Could not delete the repository index: {error}",
+        ) from error
+    await db.delete(repository)
+    await db.commit()
 
 
 @app.post(

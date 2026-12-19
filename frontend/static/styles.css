@@ -186,9 +186,14 @@ button {
 
 .repository-list-item {
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .repository-list-button {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   min-height: 46px;
   padding: 10px 11px;
@@ -218,6 +223,33 @@ button {
 .repository-list-button:focus-visible {
   outline: 2px solid #748d35;
   outline-offset: 2px;
+}
+
+.repository-delete-button {
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #a3332d;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.repository-delete-button:hover:not(:disabled) {
+  border-color: #f0d7d4;
+  background: #fff3f1;
+}
+
+.repository-delete-button:focus-visible {
+  outline: 2px solid #a3332d;
+  outline-offset: 2px;
+}
+
+.repository-delete-button:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 
 .repository-list-name {

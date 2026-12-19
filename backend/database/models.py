@@ -172,7 +172,8 @@ class Repository(Base):
     conversation = relationship(
         "Conversation",
         back_populates="repository",
-        uselist=False
+        uselist=False,
+        cascade="all, delete-orphan"
     )
 
     ingestion_jobs = relationship(

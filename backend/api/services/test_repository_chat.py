@@ -6,6 +6,23 @@ from backend.api.services import repository_chat
 
 
 class RepositoryChatAsyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_delete_repository_index_deletes_only_its_collection(self):
+        repository_id = uuid4()
+        vectorstore = MagicMock()
+        get_vectorstore = MagicMock(return_value=vectorstore)
+
+        with patch.object(
+            repository_chat,
+            "_load_vectorstore_dependency",
+            return_value=get_vectorstore,
+        ):
+            await repository_chat.delete_repository_index(repository_id)
+
+        get_vectorstore.assert_called_once_with(
+            repository_chat.collection_name_for_repository(repository_id)
+        )
+        vectorstore.delete_collection.assert_called_once_with()
+
     async def test_ingestion_awaits_github_and_vector_store_operations(self):
         repository_data = {"metadata": {}, "documents": []}
         ingest_repository = AsyncMock(return_value=repository_data)

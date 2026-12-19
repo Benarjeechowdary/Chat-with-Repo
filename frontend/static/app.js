@@ -254,7 +254,52 @@ if (repoChat) {
           `/chat?repository_id=${encodeURIComponent(repository.id)}`,
         );
       });
-      item.append(button);
+
+      const deleteButton = document.createElement("button");
+      deleteButton.className = "repository-delete-button";
+      deleteButton.type = "button";
+      deleteButton.textContent = "Delete";
+      deleteButton.setAttribute(
+        "aria-label",
+        `Delete ${repository.owner}/${repository.name}`,
+      );
+      deleteButton.addEventListener("click", async () => {
+        if (!window.confirm(
+          `Delete ${repository.owner}/${repository.name} and all its indexed data and conversation?`,
+        )) {
+          return;
+        }
+
+        deleteButton.disabled = true;
+        setStatus(repositoryStatus, "", "");
+        try {
+          const response = await fetch(
+            `/repositories/${encodeURIComponent(repository.id)}`,
+            { method: "DELETE", credentials: "include" },
+          );
+          if (!response.ok) {
+            const result = await response.json();
+            throw new Error(result.detail || "Could not delete this repository.");
+          }
+
+          repositoriesById.delete(repository.id);
+          await loadRepositories(
+            selectedRepositoryId === repository.id
+              ? null
+              : selectedRepositoryId,
+          );
+          const nextUrl = selectedRepositoryId
+            ? `/chat?repository_id=${encodeURIComponent(selectedRepositoryId)}`
+            : "/chat";
+          window.history.replaceState(null, "", nextUrl);
+          setStatus(repositoryStatus, "Repository and its data deleted.", "success");
+        } catch (error) {
+          setStatus(repositoryStatus, error.message, "error");
+          deleteButton.disabled = false;
+        }
+      });
+
+      item.append(button, deleteButton);
       repositoryList.append(item);
     });
 

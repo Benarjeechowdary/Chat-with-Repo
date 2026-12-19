@@ -94,6 +94,30 @@ class FakeDatabase:
     async def rollback(self):
         pass
 
+    async def delete(self, instance):
+        if isinstance(instance, Repository):
+            conversation_ids = {
+                conversation.id
+                for conversation in self.conversations
+                if conversation.repository_id == instance.id
+            }
+            self.messages = [
+                message
+                for message in self.messages
+                if message.conversation_id not in conversation_ids
+            ]
+            self.conversations = [
+                conversation
+                for conversation in self.conversations
+                if conversation.repository_id != instance.id
+            ]
+            self.ingestion_jobs = [
+                job
+                for job in self.ingestion_jobs
+                if job.repository_id != instance.id
+            ]
+            self.repositories.remove(instance)
+
     async def get(self, model, object_id):
         rows = {
             Repository: self.repositories,
@@ -244,6 +268,72 @@ class RepositoryWorkflowTests(unittest.TestCase):
         self.assertEqual(self.db.ingestion_jobs[0].status, "failed")
         self.assertIn("could not be read", self.db.ingestion_jobs[0].error_message)
         self.assertEqual(self.db.conversations, [])
+
+    def test_delete_repository_removes_its_index_and_related_records(self):
+        repository = Repository(
+            id=uuid4(),
+            user_id=self.user_id,
+            repo_url="https://github.com/owner/repository",
+            owner="owner",
+            name="repository",
+            status="ready",
+        )
+        self.db.add(repository)
+        conversation = Conversation(
+            id=uuid4(),
+            user_id=self.user_id,
+            repository_id=repository.id,
+            title="Chat with owner/repository",
+        )
+        self.db.add(conversation)
+        self.db.add(
+            Message(
+                conversation_id=conversation.id,
+                role="user",
+                content="How does this work?",
+                sources=[],
+            )
+        )
+        self.db.add(
+            IngestionJob(repository_id=repository.id, status="completed")
+        )
+
+        with patch(
+            "backend.api.services.repository_chat.delete_repository_index",
+            new_callable=AsyncMock,
+        ) as delete_index:
+            response = self.client.delete(f"/repositories/{repository.id}")
+
+        self.assertEqual(response.status_code, 204)
+        delete_index.assert_awaited_once_with(repository.id)
+        self.assertEqual(self.db.repositories, [])
+        self.assertEqual(self.db.ingestion_jobs, [])
+        self.assertEqual(self.db.conversations, [])
+        self.assertEqual(self.db.messages, [])
+
+    def test_delete_repository_rejects_missing_or_processing_repositories(self):
+        missing_response = self.client.delete(f"/repositories/{uuid4()}")
+        self.assertEqual(missing_response.status_code, 404)
+
+        repository = Repository(
+            id=uuid4(),
+            user_id=self.user_id,
+            repo_url="https://github.com/owner/repository",
+            owner="owner",
+            name="repository",
+            status="processing",
+        )
+        self.db.add(repository)
+
+        with patch(
+            "backend.api.services.repository_chat.delete_repository_index",
+            new_callable=AsyncMock,
+        ) as delete_index:
+            response = self.client.delete(f"/repositories/{repository.id}")
+
+        self.assertEqual(response.status_code, 409)
+        delete_index.assert_not_awaited()
+        self.assertEqual(self.db.repositories, [repository])
 
 
 if __name__ == "__main__":
