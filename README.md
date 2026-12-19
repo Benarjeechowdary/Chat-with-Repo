@@ -36,25 +36,15 @@ Users create an account, submit a repository URL, and wait while RepoTalk downlo
 
 ## Project Demo
 
-### Demo Video
+Writing
 
-> [!IMPORTANT]
-> Upload your recorded screen video to a `demo/` folder in this repository and name it `repotalk-demo.mp4`. The placeholder below will then open the local video.
+Project Demo
+Demo Video
+Watch the RepoTalk project demonstration:
 
-**[Watch the RepoTalk project demo](demo/repotalk-demo.mp4)**
+https://github.com/user-attachments/assets/310f34ae-5c90-4f0b-ac26-16083e9decf7
 
-<!--
-If you prefer a thumbnail, add a screenshot as demo/repotalk-demo-thumbnail.png and use:
-<p align="center">
-  <a href="demo/repotalk-demo.mp4">
-    <img src="demo/repotalk-demo-thumbnail.png"
-         alt="Watch the RepoTalk project demo"
-         width="800">
-  </a>
-</p>
--->
-
-The demo should show account registration, login, repository ingestion, repository selection, a natural-language question, the generated answer, and source links.
+The demo showcases account registration, login, repository ingestion, repository selection, natural-language questions, generated answers, and source links.
 
 ## Key Features
 
