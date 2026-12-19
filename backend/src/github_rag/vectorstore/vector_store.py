@@ -1,16 +1,16 @@
 from langchain_chroma import Chroma
-from embedding_model import embedding
+from backend.src.github_rag.embeddings.embedding_model import embedding
+from backend.src.github_rag.utils.project_paths import CHROMA_DB_PATH
 
-DB_PATH = "./chroma_db"
 COLLECTION_NAME = "github_repositories"
 
 
-def get_vectorstore():
+def get_vectorstore(collection_name=COLLECTION_NAME):
 
     vectorstore = Chroma(
-        collection_name=COLLECTION_NAME,
+        collection_name=collection_name,
         embedding_function=embedding,
-        persist_directory=DB_PATH
+        persist_directory=str(CHROMA_DB_PATH)
     )
 
     return vectorstore

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f4ed">
+    <meta name="description" content="Ingest a GitHub repository and ask questions about its code.">
+    <title>Your repositories — RepoTalk</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='/styles.css') }}?v=repository-delete">
+    <script src="{{ url_for('static', path='/app.js') }}?v=repository-delete" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <nav class="nav shell" aria-label="Main navigation">
+        <a class="brand" href="{{ url_for('home') }}" aria-label="RepoTalk home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M11 7H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3M21 7h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M19 11l-6 10" />
+            </svg>
+          </span>
+          <span>repo<span class="brand-light">talk</span></span>
+        </a>
+        <div class="chat-nav-actions">
+          <a class="text-link" href="{{ url_for('home') }}">Home ↗</a>
+          <form action="{{ url_for('logout') }}" method="post">
+            <button class="button button-dark button-small" type="submit">Log out</button>
+          </form>
+        </div>
+      </nav>
+    </header>
+
+    <main class="chat-workspace shell" data-repo-chat>
+      <aside class="repository-panel" aria-label="Repository controls">
+        <p class="eyebrow"><span class="status-dot"></span> YOUR WORKSPACE</p>
+        <h1>Bring your code <span>into focus.</span></h1>
+        <p class="repository-intro">Ingest a public GitHub repository, then ask questions grounded in its files.</p>
+
+        <form class="repository-form" data-ingest-form>
+          <label for="repo-url">GitHub repository URL</label>
+          <input
+            id="repo-url"
+            name="repo_url"
+            type="url"
+            placeholder="https://github.com/owner/repository"
+            autocomplete="url"
+            required
+          >
+          <button class="button button-dark" type="submit" data-ingest-submit>
+            Ingest repository <span aria-hidden="true">↗</span>
+          </button>
+        </form>
+        <p class="workspace-status" data-ingest-status role="status" aria-live="polite"></p>
+
+        <section class="repository-picker" aria-labelledby="repository-list-heading">
+          <h2 id="repository-list-heading">Your repositories</h2>
+          <ul class="repository-list" data-repository-list aria-label="Ingested repositories">
+            <li class="repository-list-empty">Loading repositories…</li>
+          </ul>
+        </section>
+        <p class="workspace-status" data-repository-status role="status" aria-live="polite"></p>
+      </aside>
+
+      <section class="repository-chat" aria-label="Repository conversation">
+        <header class="repository-chat-header">
+          <div>
+            <p class="auth-kicker">REPOSITORY CHAT</p>
+            <h2 data-chat-title>Select a ready repository</h2>
+          </div>
+          <span class="repository-ready" data-ready-label>Not ready</span>
+        </header>
+
+        <div class="conversation-messages" data-messages aria-live="polite">
+          <div class="conversation-empty" data-empty-state>
+            <span class="assistant-icon" aria-hidden="true">&lt;/&gt;</span>
+            <h3>Your next question starts here.</h3>
+            <p>Ingest a repository to search its code and start a conversation.</p>
+          </div>
+        </div>
+
+        <form class="question-form" data-question-form>
+          <label class="sr-only" for="repository-question">Ask a question about this repository</label>
+          <textarea
+            id="repository-question"
+            name="question"
+            rows="2"
+            maxlength="4000"
+            placeholder="Ask about this repository…"
+            required
+            disabled
+          ></textarea>
+          <button class="button button-dark" type="submit" data-question-submit disabled>
+            Ask <span aria-hidden="true">↑</span>
+          </button>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>

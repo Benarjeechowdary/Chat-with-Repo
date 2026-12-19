@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f4ed">
+    <meta name="description" content="Create a RepoTalk account and start exploring your GitHub repository.">
+    <title>Create an account — RepoTalk</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='/styles.css') }}">
+    <script src="{{ url_for('static', path='/app.js') }}" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <nav class="nav shell" aria-label="Main navigation">
+        <a class="brand" href="{{ url_for('home') }}" aria-label="RepoTalk home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M11 7H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3M21 7h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M19 11l-6 10" />
+            </svg>
+          </span>
+          <span>repo<span class="brand-light">talk</span></span>
+        </a>
+        <div class="auth-nav-actions">
+          <a href="{{ url_for('home') }}">Back to home</a>
+          <a class="button button-dark button-small" href="{{ url_for('login') }}">Log in</a>
+        </div>
+      </nav>
+    </header>
+
+    <main class="auth-main shell">
+      <section class="auth-copy">
+        <p class="eyebrow"><span class="status-dot"></span> A BETTER WAY TO EXPLORE YOUR CODE</p>
+        <h1>Start a conversation with <span>your code.</span></h1>
+        <p>Create an account, bring a public GitHub repository, and ask questions grounded in its source.</p>
+        <ul class="auth-proof">
+          <li><span aria-hidden="true">⌕</span> Semantic and keyword search work together</li>
+          <li><span aria-hidden="true">↗</span> Follow answers back to source files</li>
+        </ul>
+      </section>
+
+      <section class="auth-panel" aria-labelledby="auth-title">
+        <p class="auth-kicker">GET STARTED</p>
+        <h2 id="auth-title">Create your account</h2>
+        <p class="auth-description">A few details, then you’re ready to go.</p>
+        <form class="auth-form" data-auth-form="register" action="{{ url_for('register_user') }}" method="post">
+          <label for="signup-email">Email address</label>
+          <input
+            id="signup-email"
+            name="email"
+            type="email"
+            autocomplete="email"
+            placeholder="you@example.com"
+            required
+          >
+
+          <label for="signup-password">Password</label>
+          <input
+            id="signup-password"
+            name="password"
+            type="password"
+            autocomplete="new-password"
+            minlength="8"
+            placeholder="At least 8 characters"
+            required
+          >
+          <p class="auth-hint">Use at least 8 characters.</p>
+
+          <label for="confirm-password">Confirm password</label>
+          <input
+            id="confirm-password"
+            name="confirm_password"
+            type="password"
+            autocomplete="new-password"
+            minlength="8"
+            placeholder="Enter your password again"
+            required
+          >
+
+          <button class="button button-dark auth-submit" type="submit">
+            Create account <span aria-hidden="true">↗</span>
+          </button>
+          <p class="auth-status" data-form-status role="status" aria-live="polite"></p>
+        </form>
+        <p class="auth-switch">Already have an account? <a href="{{ url_for('login') }}">Log in</a></p>
+      </section>
+    </main>
+
+    <footer class="site-footer shell">
+      <a class="brand footer-brand" href="{{ url_for('home') }}">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M11 7H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3M21 7h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M19 11l-6 10" />
+          </svg>
+        </span>
+        <span>repo<span class="brand-light">talk</span></span>
+      </a>
+      <span class="footer-note">A little more clarity, one repo at a time.</span>
+      <a class="footer-top" href="{{ url_for('home') }}">Back to home ↗</a>
+    </footer>
+  </body>
+</html>

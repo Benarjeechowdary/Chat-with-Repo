@@ -1,25 +1,33 @@
 
+import asyncio
 import os
 import json
 import base64
-import requests
+import sys
+import httpx
 
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from dotenv import load_dotenv
+
+if __package__ in (None, ""):
+    project_root = str(Path(__file__).resolve().parents[4])
+    if project_root not in sys.path:
+        sys.path.insert(0, project_root)
+
+from backend.src.github_rag.utils.project_paths import (
+    CONFIG_ENV_PATH,
+    REPOSITORIES_DIR,
+)
 
 
 # =====================================================
 # 1. CONFIGURATION
 # =====================================================
 
-load_dotenv("config.env")
+load_dotenv(CONFIG_ENV_PATH)
 
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
-
-if not GITHUB_TOKEN:
-    raise ValueError("GITHUB_TOKEN not found in config.env")
-
 
 BASE_URL = "https://api.github.com"
 
@@ -29,7 +37,7 @@ HEADERS = {
     "X-GitHub-Api-Version": "2022-11-28"
 }
 
-OUTPUT_DIR = Path("data/repositories")
+OUTPUT_DIR = REPOSITORIES_DIR
 
 MAX_FILE_SIZE = 200 * 1024  # 200 KB
 MAX_FILES = 100
@@ -93,13 +101,8 @@ def parse_repo_url(repo_url):
 # 3. GITHUB API REQUEST
 # =====================================================
 
-def github_get(url):
-
-    response = requests.get(
-        url,
-        headers=HEADERS,
-        timeout=30
-    )
+async def github_get(url: str, client: httpx.AsyncClient):
+    response = await client.get(url)
 
     if response.status_code == 403:
         remaining = response.headers.get(
@@ -129,14 +132,19 @@ def github_get(url):
 # 4. FETCH REPOSITORY METADATA
 # =====================================================
 
-def get_repository_metadata(owner, repo):
+async def get_repository_metadata(owner, repo, client: httpx.AsyncClient):
 
     url = f"{BASE_URL}/repos/{owner}/{repo}"
 
-    data = github_get(url)
+    data = await github_get(url, client)
+    commit = await github_get(
+        f"{BASE_URL}/repos/{owner}/{repo}/commits/"
+        f"{quote(data['default_branch'], safe='')}",
+        client,
+    )
 
     return {
-        "owner": owner,
+        "owner": data["owner"]["login"],
         "name": data["name"],
         "description": data.get("description"),
         "default_branch": data["default_branch"],
@@ -144,7 +152,9 @@ def get_repository_metadata(owner, repo):
         "stars": data["stargazers_count"],
         "size_kb": data["size"],
         "html_url": data["html_url"],
-        "updated_at": data["updated_at"]
+        "updated_at": data["updated_at"],
+        "commit_sha": commit["sha"],
+        "github_metadata": data,
     }
 
 
@@ -152,14 +162,14 @@ def get_repository_metadata(owner, repo):
 # 5. FETCH REPOSITORY FILE TREE
 # =====================================================
 
-def get_repository_tree(owner, repo, branch):
+async def get_repository_tree(owner, repo, branch, client: httpx.AsyncClient):
 
     url = (
         f"{BASE_URL}/repos/{owner}/{repo}"
         f"/git/trees/{branch}?recursive=1"
     )
 
-    data = github_get(url)
+    data = await github_get(url, client)
 
     if data.get("truncated"):
         raise RuntimeError(
@@ -206,14 +216,14 @@ def should_download(file):
 # =====================================================
 
 
-def download_file(owner, repo, file):
+async def download_file(owner, repo, file, client: httpx.AsyncClient):
 
     url = (
         f"{BASE_URL}/repos/{owner}/{repo}"
         f"/git/blobs/{file['sha']}"
     )
 
-    data = github_get(url)
+    data = await github_get(url, client)
 
     encoding = data.get("encoding")
 
@@ -251,7 +261,9 @@ def download_file(owner, repo, file):
 # 8. COMPLETE REPOSITORY INGESTION
 # =====================================================
 
-def ingest_repository(repo_url):
+async def ingest_repository(repo_url):
+    if not GITHUB_TOKEN:
+        raise RuntimeError("GITHUB_TOKEN not found in config.env")
 
     owner, repo = parse_repo_url(repo_url)
 
@@ -263,50 +275,89 @@ def ingest_repository(repo_url):
 
     print("\n[1/4] Fetching repository metadata...")
 
-    metadata = get_repository_metadata(owner, repo)
+    async with httpx.AsyncClient(
+        headers=HEADERS,
+        timeout=httpx.Timeout(30.0),
+        limits=httpx.Limits(
+            max_connections=8,
+            max_keepalive_connections=8,
+        ),
+    ) as client:
+        metadata = await get_repository_metadata(owner, repo, client)
 
-    print("Name:", metadata["name"])
-    print("Description:", metadata["description"])
-    print("Default branch:", metadata["default_branch"])
-    print("Language:", metadata["language"])
-    print("Stars:", metadata["stars"])
+        print("Name:", metadata["name"])
+        print("Description:", metadata["description"])
+        print("Default branch:", metadata["default_branch"])
+        print("Language:", metadata["language"])
+        print("Stars:", metadata["stars"])
 
-    # Step 2: Repository tree
+        # Step 2: Repository tree
 
-    print("\n[2/4] Fetching repository tree...")
+        print("\n[2/4] Fetching repository tree...")
 
-    tree = get_repository_tree(
-        owner,
-        repo,
-        metadata["default_branch"]
-    )
-
-    print("Total tree entries:", len(tree))
-
-    # Step 3: File filtering
-
-    print("\n[3/4] Filtering source files...")
-
-    eligible_files = [
-        file for file in tree
-        if should_download(file)
-    ]
-
-    total_eligible = len(eligible_files)
-
-    print("Eligible files:", total_eligible)
-
-    if total_eligible > MAX_FILES:
-        print(
-            f"Limiting download to {MAX_FILES} files "
-            f"for this initial version."
+        tree = await get_repository_tree(
+            owner,
+            repo,
+            metadata["default_branch"],
+            client,
         )
 
-    selected_files = eligible_files[:MAX_FILES]
+        print("Total tree entries:", len(tree))
 
-    # Step 4: Download files
+        # Step 3: File filtering
 
-    print("\n[4/4] Downloading source files...")
+        print("\n[3/4] Filtering source files...")
+
+        eligible_files = [
+            file for file in tree
+            if should_download(file)
+        ]
+
+        total_eligible = len(eligible_files)
+
+        print("Eligible files:", total_eligible)
+
+        if total_eligible > MAX_FILES:
+            print(
+                f"Limiting download to {MAX_FILES} files "
+                f"for this initial version."
+            )
+
+        selected_files = eligible_files[:MAX_FILES]
+
+        # Step 4: Download files concurrently
+
+        print("\n[4/4] Downloading source files...")
+
+        semaphore = asyncio.Semaphore(8)
+
+        async def fetch_file(index, file):
+            async with semaphore:
+                try:
+                    document = await download_file(
+                        owner,
+                        repo,
+                        file,
+                        client,
+                    )
+
+                    if document and document["content"].strip():
+                        return index, document, None
+                    return index, None, None
+
+                except (
+                    httpx.HTTPError,
+                    ValueError,
+                    RuntimeError,
+                ) as error:
+                    return index, None, str(error)
+
+        fetched_files = await asyncio.gather(
+            *(
+                fetch_file(index, file)
+                for index, file in enumerate(selected_files, start=1)
+            )
+        )
 
     documents = []
     failed_files = []
@@ -315,32 +366,17 @@ def ingest_repository(repo_url):
         selected_files,
         start=1
     ):
-
-        try:
-
-            document = download_file(
-                owner,
-                repo,
-                file
-            )
-
-            if document and document["content"].strip():
-                documents.append(document)
-
+        _, document, error = fetched_files[index - 1]
+        if document:
+            documents.append(document)
             print(
                 f"[{index}/{len(selected_files)}] "
                 f"Downloaded: {file['path']}"
             )
-
-        except (
-            requests.RequestException,
-            ValueError,
-            RuntimeError
-        ) as error:
-
+        elif error:
             failed_files.append({
                 "path": file["path"],
-                "error": str(error)
+                "error": error,
             })
 
             print(
@@ -361,27 +397,16 @@ def ingest_repository(repo_url):
 
     # Step 6: Save repository data
 
-    OUTPUT_DIR.mkdir(
-        parents=True,
-        exist_ok=True
-    )
-
     output_path = (
         OUTPUT_DIR / f"{owner}_{repo}.json"
     )
 
-    with open(
-        output_path,
-        "w",
-        encoding="utf-8"
-    ) as file:
+    def save_result():
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        with open(output_path, "w", encoding="utf-8") as file:
+            json.dump(result, file, indent=2, ensure_ascii=False)
 
-        json.dump(
-            result,
-            file,
-            indent=2,
-            ensure_ascii=False
-        )
+    await asyncio.to_thread(save_result)
 
     # Final summary
 
@@ -402,14 +427,15 @@ def ingest_repository(repo_url):
 
 if __name__ == "__main__":
 
-    repository_url = input(
-        "Enter GitHub repository URL: "
-    ).strip()
+    async def main():
+        repository_url = await asyncio.to_thread(
+            input,
+            "Enter GitHub repository URL: ",
+        )
 
-    try:
+        try:
+            await ingest_repository(repository_url.strip())
+        except Exception as error:
+            print("\nINGESTION FAILED:", error)
 
-        result = ingest_repository(repository_url)
-
-    except Exception as error:
-
-        print("\nINGESTION FAILED:", error)
+    asyncio.run(main())
